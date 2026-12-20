@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// The row of icons for the open tab: versions, source page, chords, voice, full screen, export.
+/// The row of icons for the open tab: versions, source page, play, tuner, chords, voice, full screen, export.
 /// Sits right-aligned above the song's name.
 struct TabActions: View {
     let tab: TabFile
@@ -12,6 +12,7 @@ struct TabActions: View {
     /// A chart file or tab lines to play along to.
     var canPlay = false
     var play: () -> Void = {}
+    var tune: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 16) {
@@ -39,6 +40,7 @@ struct TabActions: View {
             if canPlay {
                 icon("gamecontroller", "Play along: wait mode (g)") { play() }
             }
+            icon("tuningfork", "Tuner (u)") { tune() }
             icon("square.grid.2x2", "Chord diagrams (c)", on: player.showChords) { player.showChords.toggle() }
             icon(voice.listening ? "mic.fill" : "mic", "Voice commands (v)", on: voice.listening) { voice.toggle() }
             icon("arrow.up.left.and.arrow.down.right", "Full screen (⌃⌘F)") {

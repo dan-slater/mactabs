@@ -7,6 +7,8 @@ import NoteJudge
 //   pitchbench eval <audio> <chart.json> [key=value …]   right-note rate, latency, false accepts
 //   pitchbench synth <chart.json> <out.wav> [rate] [offset] plucked-string render of a chart (test audio)
 //   pitchbench suite <manifest.tsv> [key=value …] [--json out]  wait-mode replay of many takes (GuitarSet bench)
+//   pitchbench tone <out.wav> <hz> [seconds] [rate] [peak dB] [weak]  one plucked string at an exact pitch (tuner tests)
+//   pitchbench tune <audio>                               what the tuner's PitchTracker reads from a recording
 //
 // key=value overrides NoteJudge.Config fields: rise contrast gate odd partial window.
 
@@ -546,6 +548,40 @@ func synth(_ chartURL: URL, _ out: URL, rate: Double, offset: Double) throws {
     try file.write(from: pcm)
 }
 
+/// One plucked string at an exact frequency: ten harmonics that die away, the upper ones sooner.
+/// `weak` cuts the fundamental by 20 dB, as a laptop mic does to the low strings.
+func tone(_ out: URL, hz: Double, seconds: Double, rate: Double, peakDB: Double, weak: Bool) throws {
+    let n = Int(seconds * rate)
+    var y = [Float](repeating: 0, count: n)
+    var rng = Seeded(seed: 11)
+    for k in 1...10 where hz * Double(k) < rate / 2 - 500 {
+        let amp = (k == 1 && weak ? 0.1 : 1.0) / Double(k), phase = Double.random(in: 0..<(2 * .pi), using: &rng)
+        for i in Int(0.4 * rate)..<n {   // the pluck comes after a moment of room
+            let t = Double(i) / rate - 0.4
+            y[i] += Float(amp * exp(-t * (0.7 + 0.25 * Double(k))) * sin(2 * .pi * hz * Double(k) * t + phase))
+        }
+    }
+    let fmt = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
+    let pcm = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(n))!
+    pcm.frameLength = AVAudioFrameCount(n)
+    let peak = max(0.001, y.map(abs).max()!), gain = Float(pow(10, peakDB / 20))
+    for i in 0..<n { pcm.floatChannelData![0][i] = y[i] / peak * gain + Float.random(in: -1...1, using: &rng) * 0.0003 }
+    let file = try AVAudioFile(forWriting: out, settings: fmt.settings)
+    try file.write(from: pcm)
+}
+
+/// Run the tuner's tracker over a recording and print what it settles on.
+func tune(_ url: URL) throws {
+    let (x, fs) = try readMono(url)
+    let tracker = PitchTracker(sampleRate: fs)
+    var all: [Double] = [], hops = 0
+    tracker.onReading = { r, _ in hops += 1; if let r { all.append(r.hz) } }
+    tracker.process(x)
+    guard !all.isEmpty else { print("no pitch (\(hops) hops, level \(Int(tracker.levelDB)) dBFS)"); return }
+    let hz = all.sorted()[all.count / 2], midi = Int(PitchTracker.semitones(hz).rounded())
+    print(String(format: "%.3f Hz  %@  %+.1f cents  (%d of %d hops pitched)", hz, NoteJudge.name(midi), PitchTracker.cents(hz, from: midi), all.count, hops))
+}
+
 let a = CommandLine.arguments
 do {
     switch a.count > 1 ? a[1] : "" {
@@ -596,6 +632,11 @@ do {
     case "synth" where a.count >= 4:
         try synth(URL(fileURLWithPath: a[2]), URL(fileURLWithPath: a[3]), rate: a.count > 4 ? Double(a[4]) ?? 44100 : 44100,
                   offset: a.count > 5 ? Double(a[5]) ?? 0 : 0)
+    case "tone" where a.count >= 4:
+        try tone(URL(fileURLWithPath: a[2]), hz: Double(a[3]) ?? 110, seconds: a.count > 4 ? Double(a[4]) ?? 3 : 3,
+                 rate: a.count > 5 ? Double(a[5]) ?? 48000 : 48000, peakDB: a.count > 6 ? Double(a[6]) ?? -12 : -12, weak: a.contains("weak"))
+    case "tune" where a.count >= 3:
+        try tune(URL(fileURLWithPath: a[2]))
     default:
         print("usage: pitchbench eval <audio> <chart.json> [-v] [rise=7 contrast=4 gate=22 odd=-14 partial=4 window=0.085]\n       pitchbench synth <chart.json> <out.wav> [rate] [offset seconds]")
         exit(2)

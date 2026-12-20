@@ -8,6 +8,7 @@ struct MacTabsApp: App {
     @StateObject private var library = Library()
     @StateObject private var player = Player()
     @StateObject private var game = Game()
+    @StateObject private var tuner = Tuner()
 
     init() {
         // One window that quits the app when closed, so restoring windows buys nothing, and an
@@ -17,7 +18,7 @@ struct MacTabsApp: App {
 
     var body: some Scene {
         WindowGroup("MacTabs") {
-            ContentView(library: library, player: player, game: game)
+            ContentView(library: library, player: player, game: game, tuner: tuner)
                 .frame(minWidth: 800, minHeight: 500)
         }
         .defaultSize(width: 1200, height: 800)
@@ -30,6 +31,10 @@ struct MacTabsApp: App {
                 }
                 Divider()
                 Button("Leave play mode") { game.stop() }.disabled(game.chart == nil)
+                Divider()
+                Button(tuner.open ? "Leave the tuner" : "Tuner") {
+                    if tuner.open { tuner.stop() } else { game.stop(); tuner.start(tuning: player.tab?.meta["tuning"], mic: !AppDelegate.testing) }
+                }
             }
         }
         Settings { DesignPanel() }
@@ -54,6 +59,7 @@ struct ContentView: View {
     @ObservedObject var library: Library
     @ObservedObject var player: Player
     @ObservedObject var game: Game
+    @ObservedObject var tuner: Tuner
     @StateObject private var voice: Voice
     @State private var selection: String?          // Song.id
     @State private var picked: [String: URL] = [:]  // which version of each song was last open
@@ -61,10 +67,11 @@ struct ContentView: View {
     @State private var monitor: Any?
     @State private var showDesign = false
 
-    init(library: Library, player: Player, game: Game) {
+    init(library: Library, player: Player, game: Game, tuner: Tuner) {
         self.library = library
         self.player = player
         self.game = game
+        self.tuner = tuner
         _voice = StateObject(wrappedValue: Voice(player: player))
     }
 
@@ -128,7 +135,9 @@ struct ContentView: View {
           .searchable(text: $query, placement: .sidebar, prompt: "Filter")
           .navigationSplitViewColumnWidth(min: 180, ideal: 240)
         } detail: {
-            if game.chart != nil {
+            if tuner.open {
+                TunerView(tuner: tuner, coach: tuner.coach)
+            } else if game.chart != nil {
                 PlayView(game: game)
             } else if let tab = player.tab {
               VStack(alignment: .leading, spacing: 0) {
@@ -136,7 +145,7 @@ struct ContentView: View {
                         HStack {
                             Spacer()
                             TabActions(tab: tab, song: currentSong, player: player, voice: voice, openVersion: openVersion,
-                                       canPlay: library.chart(for: tab) != nil || tab.hasStaves, play: { play() })
+                                       canPlay: library.chart(for: tab) != nil || tab.hasStaves, play: { play() }, tune: { tune() })
                         }
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Text(tab.title).font(.title2.weight(.semibold)).lineLimit(1)
@@ -163,7 +172,7 @@ struct ContentView: View {
                 }
             } else {
                 ContentUnavailableView("No tab open", systemImage: "guitars",
-                    description: Text("Drop .tab files into \(Library.dir.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")) and pick one.\n\nspace scroll · ↑↓ speed · [ ] sections · + − size · t top · c chords · n next version · v voice · g play"))
+                    description: Text("Drop .tab files into \(Library.dir.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")) and pick one.\n\nspace scroll · ↑↓ speed · [ ] sections · + − size · t top · c chords · n next version · v voice · g play · u tuner"))
             }
         }
         .onChange(of: selection) { _, id in
@@ -181,8 +190,9 @@ struct ContentView: View {
             if selection == nil, let first = Song.group(tabs).first { selection = first.id }
         }
         .onAppear {
-            // Voice commands and play mode share the mic: playing turns voice off.
-            game.beforeStart = { [voice] in if voice.listening { voice.stop() } }
+            // Voice commands, play mode and the tuner share the mic: starting one stops the others.
+            game.beforeStart = { [voice, tuner] in if voice.listening { voice.stop() }; if tuner.open { tuner.stop() } }
+            tuner.beforeStart = { [voice, game] in if voice.listening { voice.stop() }; game.stop() }
             installKeys()
             if selection == nil, let first = songs.first { selection = first.id }
             installTestHook()
@@ -204,7 +214,7 @@ struct ContentView: View {
             }
             if !player.status.isEmpty { Text(player.status).foregroundStyle(.orange).accessibilityIdentifier("hudStatus") }
             Spacer()
-            Text((currentSong?.versions.count ?? 1) > 1 ? "space ↑↓ [ ] +− t c n v" : "space ↑↓ [ ] +− t c v").foregroundStyle(.tertiary)
+            Text((currentSong?.versions.count ?? 1) > 1 ? "space ↑↓ [ ] +− t c n v u" : "space ↑↓ [ ] +− t c v u").foregroundStyle(.tertiary)
         }
         .font(.system(.callout, design: .monospaced))
         .padding(.horizontal, 14).padding(.vertical, 8)
@@ -220,6 +230,15 @@ struct ContentView: View {
             // Let the search field keep its keystrokes.
             if let fr = NSApp.keyWindow?.firstResponder as? NSTextView, fr.isFieldEditor { return event }
             if event.modifierFlags.contains(.command) { return event }
+            if tuner.open {
+                if event.keyCode == 53 { tuner.stop(); return nil }      // esc
+                switch event.charactersIgnoringModifiers ?? "" {
+                case "k": tuner.coach.toggle()
+                case "1", "2", "3", "4", "5", "6": tuner.lock(Int(event.charactersIgnoringModifiers!)!)
+                default: return event
+                }
+                return nil
+            }
             if game.chart != nil {
                 switch event.keyCode {
                 case 53: game.stop()                                    // esc
@@ -250,6 +269,7 @@ struct ContentView: View {
                 case "n": cycleVersion()
                 case "v": voice.toggle()
                 case "g": play()
+                case "u": tune()
                 default: return event
                 }
             }
@@ -301,7 +321,16 @@ struct ContentView: View {
                         } else if w.hasPrefix("note ") {
                             game.inject(w.dropFirst(5).split(separator: " ").compactMap { Int($0) })
                         } else if w.hasPrefix("feed ") {
-                            game.feed(URL(fileURLWithPath: String(w.dropFirst(5))))
+                            let url = URL(fileURLWithPath: String(w.dropFirst(5)))
+                            if tuner.open { tuner.feed(url) } else { game.feed(url) }
+                        } else if w == "tuner" { tune()
+                        } else if w.hasPrefix("lock ") { tuner.lock(Int(w.dropFirst(5)) ?? 0)
+                        } else if w == "coach" { tuner.coach.start(bare: true)   // no camera, no speaker
+                        } else if w == "coachoff" { tuner.coach.stop()
+                        } else if w == "tunerstate" {
+                            let s = tuner.stateJSON() + "\n"
+                            if let out = FileHandle(forWritingAtPath: path + ".out") { out.seekToEndOfFile(); out.write(Data(s.utf8)) }
+                            else { try? s.write(toFile: path + ".out", atomically: true, encoding: .utf8) }
                         } else if w.hasPrefix("pace ") {
                             game.speed = Double(w.dropFirst(5)) ?? game.speed
                         } else if w.hasPrefix("set ") {
@@ -322,7 +351,7 @@ struct ContentView: View {
                                 }
                             }
                         } else if w == "playtab" { play()
-                        } else if w == "leave" { game.stop()
+                        } else if w == "leave" { game.stop(); if tuner.open { tuner.stop() }
                         } else if w == "capo" { game.toggleCapo()
                         } else if w == "voice" { voice.toggle()
                         } else if w == "game" {
@@ -345,6 +374,9 @@ struct ContentView: View {
         if let chart = player.tab?.staffChart { game.start(chart, mic: !AppDelegate.testing); return }
         player.flash(player.tab == nil ? "open a song first" : "no tab lines in this version to play (chords only)")
     }
+
+    /// The tuner, set to the open song's tuning.
+    func tune() { tuner.start(tuning: player.tab?.meta["tuning"], mic: !AppDelegate.testing) }
 
     func currentLine() -> Int {
         guard let win = NSApp.keyWindow, let sv = find(NSScrollView.self, in: win.contentView), let tv = sv.documentView as? NSTextView else { return 0 }

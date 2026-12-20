@@ -14,7 +14,10 @@
     <key>LSMinimumSystemVersion</key>    <string>14.0</string>
     <key>NSHighResolutionCapable</key>   <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Voice commands ("faster", "slower", "stop", "go") and play mode, which listens for the notes you play.</string>
+    <string>Voice commands ("faster", "slower", "stop", "go"), play mode and the tuner, which listen for the notes you play. The tuner's voice coach, only while you switch it on, sends the mic to Google's Gemini Live.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>The tuner's voice coach watches your guitar. Only while you switch the coach on, one frame a second goes to Google's Gemini Live.</string>
+    <key>NSCameraUseContinuityCameraDeviceType</key><true/>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>Recognises the scroll commands on-device.</string>
     <key>CFBundleDocumentTypes</key>

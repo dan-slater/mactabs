@@ -22,16 +22,26 @@ enum NoteLabel: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// The tuner's meter: a half-dial with a needle, or a straight track with a marker.
+enum TunerMeter: String, CaseIterable, Identifiable {
+    case needle = "Needle", bar = "Bar"
+    var id: String { rawValue }
+}
+
 struct DesignPanel: View {
     static let hasForks = true
     @AppStorage("design.highway") private var highway: HighwayLayout = .strip
     @AppStorage("design.noteLabel") private var noteLabel: NoteLabel = .fret
+    @AppStorage("design.tunerMeter") private var tunerMeter: TunerMeter = .needle
 
     var body: some View {
         Form {
             Section("Play mode") {
                 row("Highway", $highway)
                 row("Notes show", $noteLabel)
+            }
+            Section("Tuner") {
+                row("Meter", $tunerMeter)
             }
         }
         .formStyle(.grouped)

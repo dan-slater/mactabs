@@ -50,6 +50,7 @@ voice, full screen, and export (save as PDF, share the file, copy the text, show
 | n | next version of this song (when there is more than one) |
 | v | voice commands on / off |
 | g | play mode for this song's chart (see below) |
+| u | tuner (see below) |
 | ⌘, | design options (also the sliders icon in the toolbar) |
 
 ## Voice
@@ -58,6 +59,22 @@ voice, full screen, and export (save as PDF, share the file, copy the text, show
 microphone and speech permissions). Words that act: **faster**, **slower**, **stop** (pause,
 wait), **go** (start, play, scroll), **top** (restart). Nothing leaves the Mac. Recognition
 sessions are capped at about a minute, so the app rolls them over every 50 s while listening.
+
+## Tuner
+
+`u`, the tuning-fork icon or **Play → Tuner** opens a tuner set to the open song's `tuning:`
+(standard when there is none). Pluck a string: it shows the nearest string, a needle and the
+cents (+ sharp, − flat), and ticks a string once it holds within ±4 cents for half a second.
+`1`–`6` (or a click on a string) tunes only that string, for a string that is out by more than
+half a step. The pitch is read on the Mac (YIN, `Sources/NoteJudge/PitchTracker.swift`) and
+nothing leaves it.
+
+**Voice coach (`k`, optional):** Google's Gemini Live Duplex (`gemini-live-duplex-1`) listens,
+watches the camera and talks you through it. The model cannot hear a few cents, so the app prints
+its own reading across the top of every frame it sends and the model reads it there. While the
+coach is on, the mic and one camera frame a second go to Google; it stops itself after 10 minutes.
+It needs a Gemini API key in `GEMINI_API_KEY` or `~/.config/gemini/api-key`. Use headphones: there
+is no echo cancelling yet, so the coach's voice reaches the mic.
 
 ## Play mode (wait mode, early demo)
 

@@ -217,6 +217,53 @@ say "note 45"; sleep 0.2
 gcheck "…and passes with both (A3 + A2)"       "s['step']==1"
 say leave; sleep 0.3
 
+echo "== tuner (detuned strings through the real pitch tracker, no mic)"
+tstate(){ : > "$OUT"; say tunerstate; sleep 0.3; cat "$OUT"; }
+tcheck(){ local s; s=$(tstate)
+  if python3 -c "import json,sys; s=json.loads(sys.stdin.readline()); sys.exit(0 if ($2) else 1)" <<<"$s"; then ok "$1"; else bad "$1  ← $s"; fi
+}
+hz(){ python3 -c "print(f'{440*2**(($1-69)/12)*2**($2/1200):.4f}')"; }   # hz <midi> <cents off>
+# One pluck each, at -14 dBFS; "weak" cuts the fundamental as a laptop mic does to the low strings.
+"$BENCH" tone "$WORK/e2flat.wav" "$(hz 40 -12)" 4 48000 -14 weak
+"$BENCH" tone "$WORK/a2.wav" "$(hz 45 0)" 4 48000 -14 weak
+"$BENCH" tone "$WORK/c3.wav" "$(hz 48 0)" 4 48000 -14
+"$BENCH" tone "$WORK/hum.wav" 100 4 48000 -64
+say tuner; sleep 0.4
+tcheck "the tuner opens: no mic in tests, nothing read, coach off" "s['open'] and not s['mic'] and 'string' not in s and s['coach']=='off'"
+tcheck "the coach's strip waits for a string"  "s['strip'][0]=='TUNER  waiting for a string' and 'still to do: 6 5 4 3 2 1' in s['strip'][1]"
+say "feed $WORK/e2flat.wav"; sleep 1.6
+tcheck "a low E 12 cents flat reads as string 6, -12 cents (within 1.5)" "s.get('string')==6 and abs(s['cents']+12)<1.5 and s['live']"
+tcheck "…the strip tells the coach exactly that" "s['strip'][0]=='TUNER  string 6 (low E): 12 cents FLAT, tighten'"
+tcheck "…and the string is not ticked"          "s['tuned']==[]"
+say "feed $WORK/a2.wav"; sleep 2.0
+tcheck "an A in tune reads as string 5 within 1.5 cents" "s.get('string')==5 and abs(s['cents'])<1.5"
+tcheck "…and is ticked after half a second in tune" "s['tuned']==[5] and 'in tune: 5 ' in s['strip'][1]"
+say "lock 4"; say "feed $WORK/c3.wav"; sleep 1.6
+tcheck "locked to string 4, a C reads as D two semitones flat" "s.get('string')==4 and abs(s['cents']+200)<2 and s['locked']==4 and 'about 2 semitones FLAT' in s['strip'][0]"
+say "lock 4"; say "feed $WORK/hum.wav"; sleep 2.8
+tcheck "quiet mains hum is not read as a string" "not s['live'] and s['locked']==0"
+shot 08-tuner
+
+if [ -n "${COACH:-}" ]; then
+  echo "== voice coach (COACH=1: one real Gemini Live session of about 30 s; no camera, no speaker)"
+  "$BENCH" tone "$WORK/e2.wav" "$(hz 40 1)" 4 48000 -14 weak
+  say coach
+  for i in 1 2 3 4 5 6 7 8 9 10; do [ "$(tstate | field coach)" = live ] && break; sleep 0.5; done
+  tcheck "the session opens" "s['coach']=='live'"
+  for i in 1 2 3 4; do say "feed $WORK/e2flat.wav"; sleep 3; done
+  tcheck "frames with the strip are going out, speech is coming back" "s['frames']>=10 and s['speechBytes']>48000"
+  tcheck "the coach has said that the string is flat or wants tightening" "any(w in s['said'].lower() for w in ('flat','tight','tune up'))"
+  echo "  coach, flat low E: $(tstate | field said)"
+  before=$(tstate | python3 -c "import json,sys; print(len(json.loads(sys.stdin.readline())['said']))")
+  for i in 1 2 3 4; do say "feed $WORK/e2.wav"; sleep 3; done
+  tcheck "once it is in tune the coach says so" "'in tune' in s['said'][$before:].lower() or 'there' in s['said'][$before:].lower() or 'got it' in s['said'][$before:].lower()"
+  echo "  coach, after it came into tune: $(tstate | python3 -c "import json,sys; print(json.loads(sys.stdin.readline())['said'][$before:])")"
+  say coachoff; sleep 0.8
+  tcheck "the coach switches off" "s['coach']=='off'"
+fi
+say leave; sleep 0.3
+tcheck "leave closes the tuner" "not s['open']"
+
 echo
 echo "passed $pass, failed $fail — shots in $SHOTS/"
 [ $fail -eq 0 ]
