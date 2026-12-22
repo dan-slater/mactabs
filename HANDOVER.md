@@ -6,7 +6,10 @@
 need a real guitar, up to a release he only has to approve.
 
 **Where it is:** branch `v0.3.0-wip` (pushed; `master` untouched on GitHub), version 0.3.0, installed in
-`~/Applications`. NOT merged, tagged or released. `research/` stays uncommitted (public or private undecided).
+`~/Applications`. NOT merged, tagged or released. Local `master` holds the branch's first two commits; it fast-forwards.
+
+**⚠️ UNCOMMITTED WIP:** `research/` only (2.4 GB: `2026-11-07-charts-from-video/` and the new `2026-12-22-vision-hands/`).
+Held back because public vs private is undecided and it holds copyrighted video. Keep it; do NOT delete it.
 
 **What shipped on the branch**
 - **New users** (`Model.swift`): first run makes `~/Tabs` with the sample song; drop or File → Import (⌘O) `.tab`/`.txt`/
@@ -23,12 +26,17 @@ need a real guitar, up to a release he only has to approve.
 
 **Tests:** `make test` 76/76 on the Mac (full listener), 75/75 on CI. Real coach sessions, synthetic plucks only.
 
+**Blockers:** none for the guitar test. Merge and release wait on it.
+
 **Not done:** coach without headphones (needs ~20 s of sound from the speakers; ask first). No real guitar, camera or
 speaker yet. Drag and drop itself was not tried by hand (the import behind it is tested).
 
 **Waiting on Daniel:** the guitar test; merge + tag 0.3.0; meter and highway picks; Ultimate Guitar importer before Show HN.
 
-**Gotchas:** Daniel works on this Mac. `taskpolicy -b make`, one job at a time, or push and let CI build. Push over SSH:
+**Gotchas:** the coach's reaction time varies by session, from 4-5 s to over 10 s, with the same code; one session did not
+connect within 12 s. Cause not confirmed (looks like Google's side), so judge it on several sessions. Pictures of the
+reading alone did not fix it; the spoken cue plus the cut-off did. Each real session costs a few cents.
+Daniel works on this Mac. `taskpolicy -b make`, one job at a time, or push and let CI build. Push over SSH:
 `git push git@github.com:dan-slater/mactabs.git`.
 
 Next: sessions/mactabs.md
