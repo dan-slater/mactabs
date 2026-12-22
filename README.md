@@ -73,8 +73,8 @@ cents (+ sharp, − flat), and ticks a string once it holds within ±4 cents for
 half a step. The pitch is read on the Mac (YIN, `Sources/NoteJudge/PitchTracker.swift`) and
 nothing leaves it. On 254 stretches of real playing where one string sounds alone (GuitarSet, six
 players, as recorded and through a simulated laptop mic) it named the right note 98% of the time and
-was then within 2 cents (median). The rest are mostly octave slips: if it names the wrong string,
-press that string's number. `tools/tuner-bench.py` runs the comparison.
+was then within 2 cents (median). The rest are mostly octave slips: if it names a string you did
+not pluck, mute the others and pluck again before you turn anything. `tools/tuner-bench.py` runs the comparison.
 
 ![The tuner: an A eleven cents flat](docs/tuner.png)
 
