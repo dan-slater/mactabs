@@ -28,9 +28,13 @@ git clone https://github.com/dan-slater/mactabs && cd mactabs
 make install        # swift build → build.noindex/MacTabs.app → ~/Applications
 ```
 
-`make run` builds and launches; `make` alone just builds. The app reads `~/Tabs`; set
-`TABS_DIR=/path` to point it elsewhere. The folder is watched, so a file dropped in appears in
-the sidebar at once.
+`make run` builds and launches; `make` alone just builds.
+
+The first run makes `~/Tabs` with one public-domain song in it. To add your own, drop `.tab` or
+`.txt` files on the window (or File → Import Tabs…, ⌘O): they are copied in as UTF-8, an
+`Artist - Title.txt` gets its artist and title from its name, and nothing is ever overwritten.
+File → Choose Tabs Folder… reads another folder instead (`TABS_DIR=/path` does it for one run).
+The folder is watched, so a file saved into it appears in the sidebar at once.
 
 ## The icon row
 
@@ -71,7 +75,9 @@ nothing leaves it.
 
 **Voice coach (`k`, optional):** Google's Gemini Live Duplex (`gemini-live-duplex-1`) listens,
 watches the camera and talks you through it. The model cannot hear a few cents, so the app prints
-its own reading across the top of every frame it sends and the model reads it there. While the
+its own reading, and how far to turn the peg, across the top of every frame it sends. The model can
+still lag by some seconds, so when it says something that goes against the tuner the app cuts it off
+and shows the right reading. While the
 coach is on, the mic and one camera frame a second go to Google; it stops itself after 10 minutes.
 It needs a Gemini API key in `GEMINI_API_KEY` or `~/.config/gemini/api-key`. Use headphones: there
 is no echo cancelling yet, so the coach's voice reaches the mic.
@@ -86,7 +92,12 @@ towards a hit line, fret numbers on the notes; the highway stops at each note un
 that pitch into the Mac's microphone. It judges **pitch, not string**: any string and fret that
 sounds the note counts. Voice commands switch off while you play (they share the mic).
 
-Keys in play mode: `space` pause, `↑ ↓` speed, `r` restart, `esc` leave. The Design panel (⌘,)
+When you finish, or pause part way, a card shows where the song had to wait for you longest. It
+reports waiting time, not mistakes, because the ear misses some good strums. `k` then talks it
+through with the voice coach (same key and limits as in the tuner; the mic goes to Google while it
+is on, never the camera).
+
+Keys in play mode: `space` pause, `↑ ↓` speed, `r` restart, `k` coach, `esc` leave. The Design panel (⌘,)
 switches between falling lanes and a tab strip.
 
 A chart is JSON: `{"title": …, "artist": …, "notes": [{"t": 3.36, "string": 1, "fret": 0}]}`,
@@ -202,6 +213,7 @@ skill in [dan-slater/daniel-dev-skills](https://github.com/dan-slater/daniel-dev
 
 ```bash
 make test        # build + the FIFO harness, app invisible (no window, no Dock icon, no focus)
+LEG=tuner tests/ui.sh   # one part of it: scroll, play, tuner or newuser (they run side by side by default)
 make test-full   # visible, + the real-keystroke leg (steals focus, leave the Mac alone)
 ```
 

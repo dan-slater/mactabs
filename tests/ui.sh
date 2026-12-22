@@ -11,6 +11,9 @@
 #                          leave the Mac alone while it runs (one app, legs in turn)
 #   KEEP=1 tests/ui.sh     leave the app open at the end (one app, legs in turn)
 #
+#   EAR=judge tests/ui.sh  listen with NoteJudge alone: a Mac with no GPU or Neural Engine (GitHub's
+#                          runners) runs Basic Pitch a second behind, too slow for the live check
+#
 # Needs: build.noindex/MacTabs.app (make), python3 for JSON, and — for the keystroke leg only —
 # Accessibility permission for the terminal (the leg is skipped with a warning otherwise).
 set -u
@@ -75,7 +78,7 @@ check(){ # check <label> <python expr over s=state dict>
 PREV=$(osascript -e 'tell application "System Events" to get name of first process whose frontmost is true' 2>/dev/null)
 # Ignore saved window state: a run killed with no window open leaves the app restoring zero windows.
 HIDE=; [ -z "${FULL:-}" ] && HIDE=1   # fast run: invisible window, no Dock icon, no focus
-env TABS_DIR="$LIB" TABS_TEST_FIFO="$FIFO" ${HIDE:+TABS_TEST_HIDDEN=1} "$APP" -ApplePersistenceIgnoreState YES >"$WORK/app.log" 2>&1 &
+env TABS_DIR="$LIB" TABS_TEST_FIFO="$FIFO" ${HIDE:+TABS_TEST_HIDDEN=1} "$APP" -ApplePersistenceIgnoreState YES ${EAR:+-play.ear "$EAR"} >"$WORK/app.log" 2>&1 &
 PID=$!
 trap '[ -n "${KEEP:-}" ] || kill $PID 2>/dev/null; echo "work dir: $WORK"' EXIT
 # Opening the FIFO blocks until the app's window installs the reader; fail instead of hanging.
@@ -235,7 +238,8 @@ if [ -x "$BENCH" ] && "$BENCH" synth "$CH" "$WORK/opening.wav" 48000 1.15 >/dev/
   say "play $CH"; sleep 0.2; say "feed $WORK/opening.wav"; sleep 8.5
   gcheck "the judge hears every note of the recording" "s['done'] and s['hits']==9"
   gcheck "latency is measured and sane (<250 ms)"      "len(s['latencies'])==9 and max(s['latencies'])<250"
-  gcheck "Basic Pitch loaded from the app bundle and listening" "s['ear']=='hybrid' and s['model']"
+  if [ -n "${EAR:-}" ]; then gcheck "listening with $EAR as asked (Basic Pitch not checked here)" "s['ear']=='$EAR'"
+  else gcheck "Basic Pitch loaded from the app bundle and listening" "s['ear']=='hybrid' and s['model']"; fi
   echo "  latencies (ms): $(gstate | field latencies)"
   grep -q '"event":"done"' "$FIFO.play.jsonl" && ok "session log written" || bad "no session log"
 else bad "pitchbench synth failed"; fi

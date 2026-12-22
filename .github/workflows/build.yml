@@ -10,6 +10,8 @@ jobs:
       - run: ditto -c -k --keepParent build.noindex/MacTabs.app MacTabs.app.zip
       - uses: actions/upload-artifact@v4
         with: { name: MacTabs.app, path: MacTabs.app.zip }
+      # EAR=judge: the runners have no GPU or Neural Engine for Basic Pitch. Run plain `make test` on a
+      # real Mac before a release; it checks the full listener.
       - name: hidden UI tests
-        run: tests/ui.sh
+        run: EAR=judge tests/ui.sh
         timeout-minutes: 8
