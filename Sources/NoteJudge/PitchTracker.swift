@@ -26,8 +26,8 @@ public final class PitchTracker {
     public var overFloorDB: Float = 9
     /// …unless it is this loud anyway (the tuner opened onto an already ringing string).
     public var alwaysDB: Float = -35
-    /// YIN's dip threshold: the first lag whose normalised difference falls under it wins.
-    public var threshold: Float = 0.12
+    /// The best dip must be at least this deep, or nothing is clearly pitched.
+    public var threshold: Float = 0.3
 
     /// Called once per hop: the steadied pitch (nil = nothing clearly pitched) and the input level in dBFS.
     public var onReading: ((Reading?, Float) -> Void)?
@@ -101,23 +101,15 @@ public final class PitchTracker {
             sum += diff[tau]
             norm[tau] = sum > 0 ? diff[tau] * Float(tau) / sum : 1
         }
-        var best = -1
-        var tau = tauMin
-        while tau <= tauMax {
-            if norm[tau] < threshold {
-                while tau + 1 <= tauMax && norm[tau + 1] < norm[tau] { tau += 1 }
-                best = tau
-                break
-            }
-            tau += 1
-        }
-        if best < 0 {
-            // No clear dip: take the deepest one if it is at least fairly periodic.
-            var k = tauMin
-            for t in tauMin...tauMax where norm[t] < norm[k] { k = t }
-            guard norm[k] < 0.3 else { return nil }
-            best = k
-        }
+        // Every multiple of the period repeats too, and with the bass cut away so, nearly, does a fraction of
+        // it. So: the first lag about as good as the best one. The cleaner the sound, the stricter "about"
+        // (set on real playing, tools/tuner-bench.py: low strings want it strict, high ones loose).
+        var low: Float = 1
+        for t in tauMin...tauMax { low = min(low, norm[t]) }
+        guard low < threshold else { return nil }
+        var best = tauMin
+        while norm[best] > low * 1.5 + 0.06 { best += 1 }
+        while best + 1 <= tauMax && norm[best + 1] < norm[best] { best += 1 }
         guard best > tauMin, best < tauMax else { return nil }
         lastDip = norm[best]
         // Parabola through the dip and its neighbours: the period to a fraction of a sample.

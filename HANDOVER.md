@@ -28,6 +28,15 @@ Held back because public vs private is undecided and it holds copyrighted video.
 
 **Blockers:** none for the guitar test. Merge and release wait on it.
 
+**Real recordings (same day, evening; Daniel: "use the recordings to test first")**
+- Tuner, `tools/tuner-bench.py` on 90 GuitarSet solos (108 takes fetched by range request, not the 657 MB zip; deleted
+  after): 254 clean stretches x 2 (as recorded, laptop mic). Right note but ~2 cents off (median). Wrong note 18/508 before,
+  12/508 after a new dip rule in `PitchTracker` (`low * 1.5 + 0.06`, set on players 00-03). Held-out players 04-05: 8/158
+  both before and after, wrong readings 7.4 -> 5.4%. Low E + A: 4/68 -> 2/68. Synthetic plucks had shown none of this.
+- Play mode, note by note: YouTube Für Elise 88/89 heard; ten held-out GuitarSet takes, laptop mic, 94.6% of 784 on the first pluck.
+- Feeding a recording to the live app desyncs after the first miss (it waits, the recording does not): use `suite --live`.
+- The GuitarSet cache in `~/Library/Caches/MacTabs` is gone (cleared by something else); `guitarset-bench.py prepare` needs the download again.
+
 **Not done:** coach without headphones (needs ~20 s of sound from the speakers; ask first). No real guitar, camera or
 speaker yet. Drag and drop itself was not tried by hand (the import behind it is tested).
 

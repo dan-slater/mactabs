@@ -660,6 +660,18 @@ do {
     case "tone" where a.count >= 4:
         try tone(URL(fileURLWithPath: a[2]), hz: Double(a[3]) ?? 110, seconds: a.count > 4 ? Double(a[4]) ?? 3 : 3,
                  rate: a.count > 5 ? Double(a[5]) ?? 48000 : 48000, peakDB: a.count > 6 ? Double(a[6]) ?? -12 : -12, weak: a.contains("weak"))
+    case "track" where a.count >= 3:
+        // pitchbench track <wav>: every tuner reading as "<seconds>\t<Hz or 0>\t<dBFS>" (tools/tuner-bench.py).
+        let (x, fs) = try readMono(URL(fileURLWithPath: a[2]))
+        let tracker = PitchTracker(sampleRate: fs)
+        var h = 0, out = ""
+        tracker.onReading = { r, db in
+            // The moment the app would show it: when the last sample of this window has come in.
+            out += String(format: "%.3f\t%.3f\t%.1f\n", Double(h * tracker.hopSize + tracker.windowSize) / fs + 1 / 60, r?.hz ?? 0, db)
+            h += 1
+        }
+        tracker.process(x)
+        print(out, terminator: "")
     case "tune" where a.count >= 3:
         try tune(URL(fileURLWithPath: a[2]))
     default:
