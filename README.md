@@ -25,7 +25,7 @@ launch is a right-click → Open (or `xattr -d com.apple.quarantine MacTabs.app`
 
 ```bash
 git clone https://github.com/dan-slater/mactabs && cd mactabs
-make install        # swift build → build/MacTabs.app → ~/Applications
+make install        # swift build → build.noindex/MacTabs.app → ~/Applications
 ```
 
 `make run` builds and launches; `make` alone just builds. The app reads `~/Tabs`; set

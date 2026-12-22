@@ -26,6 +26,17 @@ final class Game: ObservableObject {
     /// Wall time each step was hit, for the flash on the line.
     private(set) var hitWall: [Int: Double] = [:]
 
+    /// Every step passed so far: how long the song stood still for it, and how many plucks it took.
+    private var playedSteps: [TakeReview.Played] = []
+    private var triesNow = 0, lastTry = 0.0
+    /// What this take shows, once there is something to show (finished, or paused part way).
+    @Published private(set) var review: TakeReview?
+
+    /// The voice coach, talking the take through (`k` when finished or paused).
+    let coach = Coach()
+    private let coachFeed = AudioFeed()
+    private var wantMic = false
+
     /// Runs before a chart starts (the content view turns voice commands off: they share the mic).
     var beforeStart: (() -> Void)?
 
@@ -46,6 +57,11 @@ final class Game: ObservableObject {
     var stopAt: Double { index < steps.count ? steps[index].time : .infinity }
 
     init() {
+        coachFeed.onBlock = { [coach] x, rate in coach.mic(x, rate: rate) }
+        coach.strip = { [weak self] in
+            guard let r = self?.review else { return [] }
+            return ["TAKE  \(r.played) of \(r.total) played, \(r.clean) in time"]
+        }
         listener.onHit = { [weak self] hit in self?.listened(hit) }
         listener.onMeter = { [weak self] note, level, cents in
             guard let self else { return }
@@ -63,6 +79,7 @@ final class Game: ObservableObject {
         listener.onStruck = { [weak self] notes, step, rms, cents in
             guard let self, self.chart != nil, !self.done else { return }
             self.plucks += 1
+            self.countTry()
             self.write(["event": "pluck", "notes": notes, "step": step, "rms_db": rms.isFinite ? Int(rms) : -120, "cents": cents])
         }
     }
@@ -94,12 +111,15 @@ final class Game: ObservableObject {
         startWall = Listener.now()
         openLog(chart)
         restart()
+        wantMic = mic
         if mic { startMic() }
     }
 
     func restart() {
         guard let chart else { return }
+        stopCoach()
         index = 0; latencies = []; plucks = 0; hitWall = [:]; injected = []; paused = false
+        playedSteps = []; triesNow = 0; lastTry = 0; review = nil
         anchorSong = (chart.steps.first?.time ?? 0) - Self.lead
         anchorWall = Listener.now()
         startWall = anchorWall
@@ -107,13 +127,20 @@ final class Game: ObservableObject {
     }
 
     func stop() {
+        wantMic = false
+        stopCoach()
+        review = nil
         listener.stop()
         micOn = false
         chart = nil
         log?.closeFile(); log = nil
     }
 
-    func togglePause() { rebase(); paused.toggle() }
+    func togglePause() {
+        guard !done else { return }
+        rebase(); paused.toggle()
+        if paused { summarise() } else { stopCoach(); review = nil }
+    }
     func faster() { rebase(); speed = min(1.5, speed + 0.1) }
     func slower() { rebase(); speed = max(0.3, speed - 0.1) }
 
@@ -148,6 +175,70 @@ final class Game: ObservableObject {
         arm()
     }
 
+    // MARK: the take, looked back on
+
+    /// Plucks close together are one try (a strum sounds string by string).
+    private func countTry() {
+        let now = Listener.now()
+        guard waiting(now), now - lastTry > 0.25 else { return }
+        lastTry = now
+        triesNow += 1
+    }
+
+    private func summarise() {
+        guard let chart else { return }
+        review = TakeReview(chart: chart, played: playedSteps)
+        if let r = review { write(["event": "review", "headline": r.headline, "spots": r.lines]) }
+    }
+
+    func toggleCoach() { coach.state == .live || coach.state == .connecting ? stopCoach() : startCoach() }
+
+    /// Talk the take through. The game's ear gives up the mic to the coach until play goes on.
+    func startCoach(bare: Bool = false) {
+        guard let review else { message = "finish the song or pause first, then k"; return }
+        message = ""
+        listener.stop()
+        micOn = false
+        coach.start(bare: bare, watch: false, instruction: Self.instruction(review, chart: chart))
+        guard !bare, coach.state == .connecting else { resumeMic(); return }
+        if let err = coachFeed.startMic() { message = err }
+    }
+
+    func stopCoach() {
+        coach.stop()
+        coachFeed.stop()
+        resumeMic()
+    }
+
+    private func resumeMic() {
+        if wantMic, !micOn, chart != nil, coach.state != .connecting, coach.state != .live { startMic() }
+    }
+
+    static func instruction(_ r: TakeReview, chart: Chart?) -> String {
+        """
+        You are the practice coach inside MacTabs, a Mac app for guitar players. One guitarist has just played along \
+        to "\(r.title)" and you are talking it over with them. In this app the song stops at every note until it is \
+        played, so the only thing measured is how long it had to wait. You cannot see them.
+
+        What the app measured:
+        \(r.headline).
+        Where the song waited longest:
+        \(r.lines.joined(separator: "\n"))
+        \((chart?.capo ?? 0) > 0 ? "The song has a capo on fret \(chart!.capo); frets are counted from it." : "")
+
+        A chord shape is written from the low E string to the high E string: x means not played, 0 open. The app's ear \
+        misses about one good chord strum in four, so never say they played something wrong; say the song waited there, \
+        and that it may have been the app not hearing them.
+
+        How to coach:
+        Talk like a relaxed friend who plays, in short spoken sentences, one thing at a time. Say chord and note names, \
+        never the numbers of a shape. Start with one honest, specific sentence on how it went, then name the one place \
+        that cost the most time and suggest one short exercise for it, such as changing slowly between that chord and the \
+        one before it. Then stop and let them talk. Use only what was measured above; if you do not know, say so. \
+        If nothing held them up, say that and suggest a faster speed.
+        """
+    }
+
     // MARK: judging
 
     private func listened(_ hit: Listener.Hit) {
@@ -160,22 +251,29 @@ final class Game: ObservableObject {
     func inject(_ notes: [Int]) {
         guard index < steps.count else { return }
         plucks += 1
+        countTry()
         injected.formUnion(notes)
         if steps[index].required.isSubset(of: injected) { injected = []; advance(latency: nil) }
     }
 
     private func advance(latency: Double?) {
-        rebase()
         let now = Listener.now()
+        // When the song reached this note and had to stop; before that the player was in time.
+        let late = paused ? 0 : max(0, now - (anchorWall + (stopAt - anchorSong) / speed))
+        playedSteps.append(.init(step: index, late: late, tries: max(1, triesNow)))
+        triesNow = 0
+        rebase()
         hitWall[index] = now
         if let latency { latencies.append(latency) }
         write(["event": "hit", "step": index, "pitches": steps[index].pitches.sorted(),
-               "latency_ms": latency.map { Int($0 * 1000) } as Any, "waited": waiting(now)])
+               "latency_ms": latency.map { Int($0 * 1000) } as Any, "waited": waiting(now),
+               "late_s": (late * 100).rounded() / 100, "tries": playedSteps.last!.tries])
         index += 1
         if done {
             write(["event": "done", "steps": steps.count, "plucks": plucks, "seconds": now - startWall,
                    "median_latency_ms": medianLatency.map { Int($0 * 1000) } as Any])
             listener.expect(step: -1, pitches: [])
+            summarise()
         } else { arm() }
     }
 
@@ -212,7 +310,9 @@ final class Game: ObservableObject {
             "done": done, "waiting": waiting(now), "songTime": songTime(now), "plucks": plucks,
             "hits": hitWall.count, "mic": micOn, "speed": speed, "message": message,
             "latencies": latencies.map { Int($0 * 1000) }, "ear": listener.ear, "model": listener.modelLoaded,
-            "capo": capo, "capoOff": capoOff,
+            "capo": capo, "capoOff": capoOff, "paused": paused,
+            "review": review.map { [$0.headline] + $0.lines } ?? [],
+            "coach": coach.stateName, "said": coach.said, "speechBytes": coach.speechBytes,
         ]
         let d = (try? JSONSerialization.data(withJSONObject: o)) ?? Data("{}".utf8)
         return String(decoding: d, as: UTF8.self)
@@ -220,6 +320,39 @@ final class Game: ObservableObject {
 }
 
 // MARK: - the view
+
+/// After a take (or paused in one): where the song had to wait, and the coach to talk about it.
+struct ReviewCard: View {
+    let review: TakeReview
+    @ObservedObject var game: Game
+    @ObservedObject var coach: Coach
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(review.headline).font(.headline)
+                Spacer()
+                Button { game.toggleCoach() } label: {
+                    switch coach.state {
+                    case .off: Label("Talk it through (k)", systemImage: "person.wave.2")
+                    case .connecting: Label("Connecting…", systemImage: "person.wave.2")
+                    case .live: Label(String(format: "Coach on · %d:%02d", coach.seconds / 60, coach.seconds % 60), systemImage: "person.wave.2.fill")
+                    case .failed: Label("Talk it through (k)", systemImage: "exclamationmark.triangle")
+                    }
+                }
+                .help("Voice coach: sends this mic to Google's Gemini Live while it is on. No camera.")
+            }
+            if !review.spots.isEmpty { Text("Where the song waited for you").font(.caption).foregroundStyle(.secondary) }
+            ForEach(review.lines, id: \.self) { Text($0).font(.callout).monospacedDigit() }
+            if !coach.caption.isEmpty { Text(coach.caption).font(.title3).padding(.top, 4) }
+            if case .failed(let why) = coach.state { Text(why).font(.callout).foregroundStyle(.orange) }
+        }
+        .padding(16)
+        .frame(maxWidth: 640, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .padding(16)
+    }
+}
 
 struct PlayView: View {
     @ObservedObject var game: Game
@@ -242,6 +375,7 @@ struct PlayView: View {
                 }
             }
             .background(Color(nsColor: .textBackgroundColor))
+            .overlay(alignment: .bottom) { if let r = game.review { ReviewCard(review: r, game: game, coach: game.coach) } }
             hud
         }
         .toolbar {
@@ -299,7 +433,7 @@ struct PlayView: View {
             if let m = game.medianLatency { Text("\(Int(m * 1000)) ms").monospacedDigit().help("Median pluck-to-registered latency") }
             Text("\(Int((game.speed * 100).rounded()))%").monospacedDigit().help("Speed (↑ ↓)")
             if !game.message.isEmpty { Text(game.message).foregroundStyle(.orange) }
-            Text(game.paused ? "paused · space" : "space ↑↓ r esc").foregroundStyle(.tertiary)
+            Text(game.paused ? "paused · space" : game.done ? "r again · k coach · esc" : "space ↑↓ r esc").foregroundStyle(.tertiary)
         }
         .font(.system(.callout, design: .monospaced))
         .padding(.horizontal, 14).padding(.vertical, 8)

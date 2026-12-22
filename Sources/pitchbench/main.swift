@@ -629,6 +629,31 @@ do {
         for s in c.steps.prefix(a.count > 3 ? Int(a[3]) ?? 16 : 16) {
             print(String(format: "%6.2f  ", s.time) + s.notes.map { "s\($0.string)f\($0.fret)=\(NoteJudge.name($0.midi))" }.joined(separator: " "))
         }
+    case "review" where a.count >= 4:
+        // pitchbench review <play log> <song.tab | song.chart.json>: the after-take card for a logged
+        // session. Logs from before "late_s" get it from the gap between hits and the chart's times.
+        let src = URL(fileURLWithPath: a[3])
+        var chart: Chart?
+        if a[3].hasSuffix(".json") { chart = try Chart(url: src) } else {
+            let text = try String(contentsOf: src, encoding: .utf8)
+            func meta(_ k: String) -> String? {
+                text.components(separatedBy: "\n").first { $0.hasPrefix(k + ":") }.map { String($0.dropFirst(k.count + 1)).trimmingCharacters(in: .whitespaces) }
+            }
+            chart = Chart.fromTab(text, title: meta("title") ?? "", artist: meta("artist") ?? "", tuning: meta("tuning"), capo: Int(meta("capo") ?? "") ?? 0)
+        }
+        guard let chart else { print("no staves"); exit(1) }
+        var played: [TakeReview.Played] = [], lastT: Double?, tries = 0, lastTry = 0.0
+        for line in try String(contentsOf: URL(fileURLWithPath: a[2]), encoding: .utf8).split(separator: "\n") {
+            guard let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any], let t = (o["t"] as? NSNumber)?.doubleValue else { continue }
+            if o["event"] as? String == "pluck", t - lastTry > 0.25 { tries += 1; lastTry = t }
+            guard o["event"] as? String == "hit", let i = o["step"] as? Int, i < chart.steps.count else { continue }
+            let due = i > 0 ? chart.steps[i].time - chart.steps[i - 1].time : 2.0
+            let late = (o["late_s"] as? NSNumber)?.doubleValue ?? max(0, t - (lastT ?? 0) - due)
+            played.append(.init(step: i, late: late, tries: (o["tries"] as? Int) ?? max(1, tries)))
+            lastT = t; tries = 0
+        }
+        guard let r = TakeReview(chart: chart, played: played) else { print("too short to review (\(played.count) notes)"); break }
+        print(r.headline); r.lines.forEach { print("  " + $0) }
     case "synth" where a.count >= 4:
         try synth(URL(fileURLWithPath: a[2]), URL(fileURLWithPath: a[3]), rate: a.count > 4 ? Double(a[4]) ?? 44100 : 44100,
                   offset: a.count > 5 ? Double(a[5]) ?? 0 : 0)

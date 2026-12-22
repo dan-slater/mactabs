@@ -193,20 +193,39 @@ final class Tuner: ObservableObject {
 
     static func verdict(_ cents: Double) -> String {
         if abs(cents) <= close { return "IN TUNE" }
-        let way = cents < 0 ? "FLAT, tighten" : "SHARP, loosen"
+        let way = cents < 0 ? "FLAT" : "SHARP"
         if abs(cents) >= 150 { return String(format: "about %.0f semitones %@", abs(cents) / 100, way) }
         return String(format: "%.0f cents %@", abs(cents), way)
     }
 
-    /// What the coach is shown at the top of each camera frame: the exact reading, then progress.
+    /// How far to turn the peg, in words. A full turn of a guitar's peg moves a string roughly two
+    /// (high E) to four (low E) semitones, so the coach is never left to guess it from the cents.
+    static func turn(_ cents: Double) -> String {
+        let way = cents < 0 ? "tighten" : "loosen"
+        switch abs(cents) {
+        case ...close: return "leave it, it is in tune"
+        case ...10: return "\(way) a hair, barely move the peg"
+        case ...25: return "\(way) just a touch"
+        case ...60: return "\(way) a little, less than a quarter turn"
+        case ..<150: return "\(way) about a quarter turn, then pluck"
+        default: return "\(way) slowly, plucking as you go"
+        }
+    }
+
+    /// What the coach is shown at the top of each camera frame: the exact reading, what to do
+    /// about it, then progress. Each line must fit `Camera.stripChars`.
     var strip: [String] {
         var one = "TUNER  waiting for a string"
-        if let r = reading, live { one = "TUNER  string \(r.string) (\(name(r.string))): \(Self.verdict(r.cents))" }
+        var act = "ADVICE none yet"
+        if let r = reading, live {
+            one = "TUNER  string \(r.string): \(Self.verdict(r.cents))"
+            act = "ADVICE \(Self.turn(r.cents))"
+        }
         let all = Array((1...strings.count).reversed())
         let done = all.filter(tuned.contains), left = all.filter { !tuned.contains($0) }
         let two = left.isEmpty ? "all \(all.count) strings in tune"
             : "in tune: \(done.isEmpty ? "none yet" : done.map(String.init).joined(separator: " "))   still to do: \(left.map(String.init).joined(separator: " "))"
-        return [one, two]
+        return [one, act, two]
     }
 
     /// One JSON line for the test harness.

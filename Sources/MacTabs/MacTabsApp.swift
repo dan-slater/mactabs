@@ -23,7 +23,10 @@ struct MacTabsApp: App {
         }
         .defaultSize(width: 1200, height: 800)
         .commands {
-            CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .newItem) {
+                Button("Import Tabs…") { Panels.importTabs(into: library) }.keyboardShortcut("o")
+                Button("Choose Tabs Folder…") { Panels.chooseFolder(for: library) }.disabled(Library.pinned != nil)
+            }
             CommandMenu("Play") {
                 if library.charts.isEmpty { Text("No charts: put Artist - Title.chart.json in the tabs folder") }
                 ForEach(library.charts, id: \.self) { url in
@@ -37,7 +40,7 @@ struct MacTabsApp: App {
                 }
             }
         }
-        Settings { DesignPanel() }
+        Settings { SettingsView(library: library) }
     }
 }
 
@@ -66,6 +69,7 @@ struct ContentView: View {
     @State private var query = ""
     @State private var monitor: Any?
     @State private var showDesign = false
+    @State private var dropping = false
 
     init(library: Library, player: Player, game: Game, tuner: Tuner) {
         self.library = library
@@ -128,8 +132,9 @@ struct ContentView: View {
                 }
             }
             .accessibilityIdentifier("tabList")
-            Text(Library.dir.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-                .font(.caption2).foregroundStyle(.tertiary).padding(6)
+            Text(library.notice.isEmpty ? library.shortDir : library.notice)
+                .font(.caption2).foregroundStyle(library.notice.isEmpty ? .tertiary : .secondary).padding(6)
+                .lineLimit(3).help("The tabs folder. Drop .tab or .txt files anywhere in the window to add them.")
                 .frame(maxWidth: .infinity)
           }
           .searchable(text: $query, placement: .sidebar, prompt: "Filter")
@@ -171,10 +176,25 @@ struct ContentView: View {
                     }
                 }
             } else {
-                ContentUnavailableView("No tab open", systemImage: "guitars",
-                    description: Text("Drop .tab files into \(Library.dir.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")) and pick one.\n\nspace scroll · ↑↓ speed · [ ] sections · + − size · t top · c chords · n next version · v voice · g play · u tuner"))
+                ContentUnavailableView {
+                    Label(library.tabs.isEmpty ? "No tabs yet" : "No tab open", systemImage: "guitars")
+                } description: {
+                    Text(library.tabs.isEmpty ? "Drop .tab or .txt files here. They are copied into \(library.shortDir)."
+                         : "Pick a song on the left, or drop more .tab or .txt files here.")
+                } actions: {
+                    Button("Import Tabs…") { Panels.importTabs(into: library) }
+                    if library.tabs.isEmpty { Button("Add a sample song") { library.addSample() } }
+                    if Library.pinned == nil { Button("Choose another folder…") { Panels.chooseFolder(for: library) } }
+                }
             }
         }
+        .dropDestination(for: URL.self) { urls, _ in library.add(urls); return true } isTargeted: { dropping = $0 }
+        .overlay {
+            if dropping {
+                RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor, lineWidth: 3).padding(4).allowsHitTesting(false)
+            }
+        }
+        .onChange(of: library.toOpen) { _, tab in if let tab { openVersion(tab); library.toOpen = nil } }
         .onChange(of: selection) { _, id in
             if player.tab?.songKey != id { openSong(id) }
         }
@@ -194,6 +214,7 @@ struct ContentView: View {
             game.beforeStart = { [voice, tuner] in if voice.listening { voice.stop() }; if tuner.open { tuner.stop() } }
             tuner.beforeStart = { [voice, game] in if voice.listening { voice.stop() }; game.stop() }
             installKeys()
+            library.toOpen = nil   // the first song opens below; only later imports need this
             if selection == nil, let first = songs.first { selection = first.id }
             installTestHook()
             if AppDelegate.hidden {
@@ -249,6 +270,7 @@ struct ContentView: View {
                     switch event.charactersIgnoringModifiers ?? "" {
                     case "r": game.restart()
                     case "c": game.toggleCapo()
+                    case "k": game.toggleCoach()
                     default: return event
                     }
                 }
@@ -304,7 +326,7 @@ struct ContentView: View {
                                 lm.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: lm.numberOfGlyphs)) { _, _, _, _, _ in frags += 1 }
                             }
                             let srcLines = ((sv?.documentView as? NSTextView)?.string ?? "").components(separatedBy: "\n").count - 1
-                            let s = "{\"running\":\(player.running),\"speed\":\(player.speed),\"y\":\(y),\"fragments\":\(frags),\"lines\":\(srcLines),\"fontSize\":\(player.fontSize),\"tab\":\"\(player.tab?.title ?? "")\",\"version\":\"\(player.tab?.version ?? "")\",\"chords\":\(player.showChords),\"fileScroll\":\(player.tab?.scroll ?? -1),\"link\":\"\(player.tab?.sourceURL?.absoluteString ?? "")\",\"window\":\(NSApp.windows.first?.windowNumber ?? -1)}\n"
+                            let s = "{\"running\":\(player.running),\"speed\":\(player.speed),\"y\":\(y),\"fragments\":\(frags),\"lines\":\(srcLines),\"fontSize\":\(player.fontSize),\"tab\":\"\(player.tab?.title ?? "")\",\"version\":\"\(player.tab?.version ?? "")\",\"chords\":\(player.showChords),\"fileScroll\":\(player.tab?.scroll ?? -1),\"link\":\"\(player.tab?.sourceURL?.absoluteString ?? "")\",\"songs\":\(songs.count),\"folder\":\"\(library.dir.path)\",\"notice\":\"\(library.notice)\",\"window\":\(NSApp.windows.first?.windowNumber ?? -1)}\n"
                             if let out = FileHandle(forWritingAtPath: path + ".out") { out.seekToEndOfFile(); out.write(s.data(using: .utf8)!) }
                             else { try? s.write(toFile: path + ".out", atomically: true, encoding: .utf8) }
                         } else if w.hasPrefix("shot ") {
@@ -326,7 +348,7 @@ struct ContentView: View {
                         } else if w == "tuner" { tune()
                         } else if w.hasPrefix("lock ") { tuner.lock(Int(w.dropFirst(5)) ?? 0)
                         } else if w == "coach" { tuner.coach.start(bare: true)   // no camera, no speaker
-                        } else if w == "coachoff" { tuner.coach.stop()
+                        } else if w == "coachoff" { tuner.coach.stop(); game.stopCoach()
                         } else if w == "tunerstate" {
                             let s = tuner.stateJSON() + "\n"
                             if let out = FileHandle(forWritingAtPath: path + ".out") { out.seekToEndOfFile(); out.write(Data(s.utf8)) }
@@ -350,6 +372,11 @@ struct ContentView: View {
                                     }
                                 }
                             }
+                        } else if w.hasPrefix("import ") {   // "import <path>|<path>": what a drop or File → Import does
+                            library.add(w.dropFirst(7).split(separator: "|").map { URL(fileURLWithPath: String($0)) })
+                        } else if w.hasPrefix("folder ") { library.use(URL(fileURLWithPath: String(w.dropFirst(7))))
+                        } else if w == "pause" { game.togglePause()
+                        } else if w == "gamecoach" { game.startCoach(bare: true)
                         } else if w == "playtab" { play()
                         } else if w == "leave" { game.stop(); if tuner.open { tuner.stop() }
                         } else if w == "capo" { game.toggleCapo()

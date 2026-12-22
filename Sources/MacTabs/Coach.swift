@@ -25,7 +25,7 @@ final class Coach: ObservableObject {
     private(set) var framesSent = 0
     private(set) var speechBytes = 0
 
-    /// The tuner's two lines for the top of each frame.
+    /// The lines for the top of each frame (three at most).
     var strip: () -> [String] = { [] }
     let camera = Camera()
 
@@ -44,18 +44,20 @@ final class Coach: ObservableObject {
         switch state { case .off: "off"; case .connecting: "connecting"; case .live: "live"; case .failed(let m): "failed: " + m }
     }
 
-    static let instruction = """
+    nonisolated static let instruction = """
     You are the tuning coach inside MacTabs, a Mac app for guitar players. You are talking with one guitarist who is \
     tuning up, and you can see their guitar through the camera.
 
     Across the top of every video frame the app prints a TUNER strip. It comes from the app's own pitch meter, which is \
     exact to a cent, so trust it over what you think you hear. Its first line names the string that is sounding and says \
-    how many cents flat or sharp it is, or that it is in tune. Its second line lists which strings are already in tune \
-    and which are still to do. String 6 is the lowest and thickest, string 1 the highest.
+    how many cents flat or sharp it is, or that it is in tune. The ADVICE line says which way to turn the peg and how \
+    far. The last line lists which strings are already in tune and which are still to do. String 6 is the lowest and \
+    thickest (low E), string 1 the highest (high E).
 
     How to coach:
     Talk like a relaxed friend who plays, in short spoken sentences. Say one thing, then let them tune. \
-    A flat string needs tightening and a sharp one loosening; give a feel for how far, such as a hair, a little or a good turn. \
+    For the direction and how far, say what the ADVICE line says in your own words, and never make it a bigger move \
+    than it says: turning too far can snap a string. \
     Do not read every number out. Speak when something changes that matters: a new string, a string coming into tune, \
     an overshoot, or the player seeming stuck. When a string comes into tune, say so and name the next one still to do, \
     working from the lowest string up unless they choose another. When every string is in tune, tell them they are good to go. \
@@ -72,7 +74,8 @@ final class Coach: ObservableObject {
     func toggle() { state == .connecting || state == .live ? stop() : start() }
 
     /// `bare`: no camera and no speaker (the test harness).
-    func start(bare: Bool = false) {
+    /// `watch`: use the camera. `instruction`: who it is this session (the tuning coach by default).
+    func start(bare: Bool = false, watch: Bool = true, instruction: String = Coach.instruction) {
         guard state != .connecting, state != .live else { return }
         guard let key = Self.key() else {
             state = .failed("no Gemini API key: set GEMINI_API_KEY or put one in ~/.config/gemini/api-key")
@@ -96,8 +99,8 @@ final class Coach: ObservableObject {
         link.onClosed = { [weak self, weak link] why in
             Task { @MainActor in if let self, self.link === link { self.closed(why) } }
         }
-        link.open(model: Self.model, instruction: Self.instruction)
-        if !bare { startCamera() }
+        link.open(model: Self.model, instruction: instruction)
+        if !bare && watch { startCamera() }
     }
 
     func stop() {
@@ -469,10 +472,13 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         return context.createCGImage(ci, from: ci.extent)
     }
 
-    /// What the coach sees: the tuner's lines on a black band, the camera picture under it
+    /// Longer lines run off the picture, where the coach cannot read them.
+    static let stripChars = 49
+
+    /// What the coach sees: the app's lines on a black band, the camera picture under it
     /// (640 wide, the size Google asks for; a plain ground when there is no picture).
     static func frame(_ image: CGImage?, strip: [String]) -> Data {
-        let band = 60, w = 640, h = 360 + band
+        let band = 84, w = 640, h = 360 + band
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4,
                                    hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
         rep.size = NSSize(width: w, height: h)
@@ -491,9 +497,9 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         }
         NSColor.black.setFill()
         NSRect(x: 0, y: 360, width: w, height: band).fill()
-        let sizes: [CGFloat] = [21, 15]
-        for (i, line) in strip.prefix(2).enumerated() {
-            (line as NSString).draw(at: NSPoint(x: 12, y: i == 0 ? 388 : 366), withAttributes: [
+        let sizes: [CGFloat] = [21, 21, 15], ys: [CGFloat] = [413, 387, 365]
+        for (i, line) in strip.prefix(3).enumerated() {
+            (line as NSString).draw(at: NSPoint(x: 12, y: ys[i]), withAttributes: [
                 .font: NSFont.monospacedSystemFont(ofSize: sizes[i], weight: .bold),
                 .foregroundColor: i == 0 ? NSColor.white : NSColor(white: 0.8, alpha: 1)])
         }

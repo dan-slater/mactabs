@@ -1,24 +1,24 @@
 #!/bin/bash
-# UI harness: launches build/MacTabs.app against a throwaway library, drives it through the
+# UI harness: launches build.noindex/MacTabs.app against a throwaway library, drives it through the
 # TABS_TEST_FIFO hook (the same code path the voice commands use) and through real
 # keystrokes (System Events), reads state back as JSON and screenshots the window.
 #
 #   tests/ui.sh            the FIFO legs: no keystrokes, does not need focus (make test).
-#                          Three legs, each in its own hidden app, at the same time
-#   LEG=tuner tests/ui.sh  one leg only: scroll | play | tuner
+#                          Four legs, each in its own hidden app, at the same time
+#   LEG=tuner tests/ui.sh  one leg only: scroll | play | tuner | newuser
 #   COACH=1 tests/ui.sh    the tuner leg also runs a real ~30 s Gemini Live session
 #   FULL=1 tests/ui.sh     also the keystroke leg (make test-full) — it steals focus, so
 #                          leave the Mac alone while it runs (one app, legs in turn)
 #   KEEP=1 tests/ui.sh     leave the app open at the end (one app, legs in turn)
 #
-# Needs: build/MacTabs.app (make), python3 for JSON, and — for the keystroke leg only —
+# Needs: build.noindex/MacTabs.app (make), python3 for JSON, and — for the keystroke leg only —
 # Accessibility permission for the terminal (the leg is skipped with a warning otherwise).
 set -u
 cd "$(dirname "$0")/.."
 
 if [ -z "${LEG:-}${FULL:-}${KEEP:-}" ]; then
   T=$(mktemp -d /tmp/tabs-ui-legs.XXXXXX); pids=()
-  legs=(scroll play tuner)
+  legs=(scroll play tuner newuser)
   for l in "${legs[@]}"; do LEG=$l tests/ui.sh >"$T/$l" 2>&1 & pids+=($!); done
   trap 'kill "${pids[@]}" 2>/dev/null; exit 130' INT TERM
   bad=0
@@ -27,19 +27,22 @@ if [ -z "${LEG:-}${FULL:-}${KEEP:-}" ]; then
   done
   for l in "${legs[@]}"; do echo "#### $l"; cat "$T/$l"; done
   echo
-  awk '/^passed [0-9]+, failed [0-9]+/ { n++; p += $2; f += $4 } END { printf "all legs: passed %d, failed %d (%d of 3 legs finished)\n", p, f, n }' "$T"/*
+  awk '/^passed [0-9]+, failed [0-9]+/ { n++; p += $2; f += $4 } END { printf "all legs: passed %d, failed %d (%d of 4 legs finished)\n", p, f, n }' "$T"/*
   exit $bad
 fi
 leg() { [ -z "${LEG:-}" ] || [ "$LEG" = "$1" ]; }
-case "${LEG:-scroll}" in scroll|play|tuner) ;; *) echo "LEG is scroll, play or tuner" >&2; exit 2;; esac
+case "${LEG:-scroll}" in scroll|play|tuner|newuser) ;; *) echo "LEG is scroll, play, tuner or newuser" >&2; exit 2;; esac
 
-APP=build/MacTabs.app/Contents/MacOS/MacTabs
+APP=build.noindex/MacTabs.app/Contents/MacOS/MacTabs
 BENCH=.build/release/pitchbench
 WORK=$(mktemp -d /tmp/tabs-ui.XXXXXX)
 LIB=$WORK/Tabs; FIFO=$WORK/cmd; OUT=$FIFO.out; SHOTS=${SHOTS:-tests/shots}
-mkdir -p "$LIB" "$SHOTS"; mkfifo "$FIFO"
-cp "tests/fixtures/sample.tab" "$LIB/Traditional - House of the Rising Sun.tab"
-cp "tests/fixtures/second.tab" "$LIB/Zed - Tab.tab"
+mkdir -p "$SHOTS"; mkfifo "$FIFO"
+if [ "${LEG:-}" != newuser ]; then   # a new user has no tabs folder at all
+  mkdir -p "$LIB"
+  cp "tests/fixtures/sample.tab" "$LIB/Traditional - House of the Rising Sun.tab"
+  cp "tests/fixtures/second.tab" "$LIB/Zed - Tab.tab"
+fi
 pass=0; fail=0
 ok()   { echo "  ✓ $1"; pass=$((pass+1)); }
 bad()  { echo "  ✗ $1"; fail=$((fail+1)); }
@@ -208,6 +211,23 @@ say "note 57"; sleep 0.2
 gcheck "a chord waits for all its notes"      "s['step']==8"
 say "note 45"; sleep 0.2
 gcheck "…and then the chart is done"          "s['done'] and s['hits']==9"
+gcheck "the take is looked back on: the first note held the song up" "s['review'][0].startswith('9 of 9 played') and s['review'][1].startswith('E4 (string 1, open): waited') and '(first at 1)' in s['review'][1]"
+if [ -n "${COACH:-}" ]; then
+  echo "== practice coach (COACH=1: one real Gemini Live session, no speaker, no mic)"
+  say gamecoach
+  for i in $(seq 20); do [ "$(gstate | field coach)" = live ] && break; sleep 0.3; done
+  sleep 14
+  gcheck "it talks about the take"            "s['coach']=='live' and s['speechBytes']>48000 and len(s['said'])>40"
+  gcheck "it never says a note was played wrong" "not any(w in s['said'].lower() for w in ('wrong','mistake','incorrect'))"
+  echo "  coach: $(gstate | field said)"
+  say coachoff; sleep 0.6
+  gcheck "it switches off, the review stays"  "s['coach']=='off' and s['review']"
+fi
+say "play $CH"; sleep 0.3; say "note 64"; sleep 0.1
+say pause; sleep 0.2
+gcheck "paused after one note: too little to review" "s['paused'] and s['review']==[]"
+say leave; sleep 0.2
+gcheck "leaving clears the review"             "s['review']==[] and s['coach']=='off'"
 shot 07-play
 
 echo "== play mode (a plucked recording through the real pitch judge)"
@@ -257,20 +277,26 @@ hz(){ python3 -c "print(f'{440*2**(($1-69)/12)*2**($2/1200):.4f}')"; }   # hz <m
 # One pluck each, at -14 dBFS; "weak" cuts the fundamental as a laptop mic does to the low strings.
 "$BENCH" tone "$WORK/e2flat.wav" "$(hz 40 -12)" 4 48000 -14 weak
 "$BENCH" tone "$WORK/a2.wav" "$(hz 45 0)" 4 48000 -14 weak
+"$BENCH" tone "$WORK/a2sharp.wav" "$(hz 45 45)" 4 48000 -14 weak
 "$BENCH" tone "$WORK/c3.wav" "$(hz 48 0)" 4 48000 -14
 "$BENCH" tone "$WORK/hum.wav" 100 4 48000 -64
 say tuner; sleep 0.4
 tcheck "the tuner opens: no mic in tests, nothing read, coach off" "s['open'] and not s['mic'] and 'string' not in s and s['coach']=='off'"
-tcheck "the coach's strip waits for a string"  "s['strip'][0]=='TUNER  waiting for a string' and 'still to do: 6 5 4 3 2 1' in s['strip'][1]"
+tcheck "the coach's strip waits for a string"  "s['strip'][0]=='TUNER  waiting for a string' and 'still to do: 6 5 4 3 2 1' in s['strip'][2]"
 say "feed $WORK/e2flat.wav"; sleep 1.6
 tcheck "a low E 12 cents flat reads as string 6, -12 cents (within 1.5)" "s.get('string')==6 and abs(s['cents']+12)<1.5 and s['live']"
-tcheck "…the strip tells the coach exactly that" "s['strip'][0]=='TUNER  string 6 (low E): 12 cents FLAT, tighten'"
+tcheck "…the strip tells the coach exactly that" "s['strip'][0]=='TUNER  string 6: 12 cents FLAT'"
+tcheck "…and to turn the peg only a touch"  "s['strip'][1]=='ADVICE tighten just a touch'"
 tcheck "…and the string is not ticked"          "s['tuned']==[]"
 say "feed $WORK/a2.wav"; sleep 2.0
 tcheck "an A in tune reads as string 5 within 1.5 cents" "s.get('string')==5 and abs(s['cents'])<1.5"
-tcheck "…and is ticked after half a second in tune" "s['tuned']==[5] and 'in tune: 5 ' in s['strip'][1]"
+tcheck "…and is ticked after half a second in tune" "s['tuned']==[5] and 'in tune: 5 ' in s['strip'][2] and s['strip'][1]=='ADVICE leave it, it is in tune'"
 say "lock 4"; say "feed $WORK/c3.wav"; sleep 1.6
-tcheck "locked to string 4, a C reads as D two semitones flat" "s.get('string')==4 and abs(s['cents']+200)<2 and s['locked']==4 and 'about 2 semitones FLAT' in s['strip'][0]"
+tcheck "locked to string 4, a C reads as D two semitones flat" "s.get('string')==4 and abs(s['cents']+200)<2 and s['locked']==4 and 'about 2 semitones FLAT' in s['strip'][0] and s['strip'][1]=='ADVICE tighten slowly, plucking as you go'"
+say "lock 5"; say "feed $WORK/a2sharp.wav"; sleep 1.6
+tcheck "an A 45 cents sharp: loosen, less than a quarter turn" "s.get('string')==5 and abs(s['cents']-45)<2 and s['strip'][1]=='ADVICE loosen a little, less than a quarter turn'"
+tcheck "every line fits the picture the coach sees" "all(len(l)<=49 for l in s['strip'][:2]) and len(s['strip'][2])<=69"
+say "lock 5"; say "lock 4"
 say "lock 4"; say "feed $WORK/hum.wav"; sleep 2.8
 tcheck "quiet mains hum is not read as a string" "not s['live'] and s['locked']==0"
 shot 08-tuner
@@ -284,6 +310,7 @@ if [ -n "${COACH:-}" ]; then
   for i in 1 2 3 4; do say "feed $WORK/e2flat.wav"; sleep 3; done
   tcheck "frames with the strip are going out, speech is coming back" "s['frames']>=10 and s['speechBytes']>48000"
   tcheck "the coach has said that the string is flat or wants tightening" "any(w in s['said'].lower() for w in ('flat','tight','tune up'))"
+  tcheck "12 cents is never called a big turn" "not any(w in s['said'].lower() for w in ('quarter','half','full turn','good turn','decent turn','big turn','whole turn'))"
   echo "  coach, flat low E: $(tstate | field said)"
   before=$(tstate | python3 -c "import json,sys; print(len(json.loads(sys.stdin.readline())['said']))")
   for i in 1 2 3 4; do say "feed $WORK/e2.wav"; sleep 3; done
@@ -295,6 +322,37 @@ if [ -n "${COACH:-}" ]; then
 fi
 say leave; sleep 0.3
 tcheck "leave closes the tuner" "not s['open']"
+fi
+
+if leg newuser; then
+echo "== new user (no tabs folder yet)"
+check "the folder is made with the sample song in it, open" "s['songs']==1 and s['tab']=='House of the Rising Sun'"
+mkdir -p "$WORK/in" "$WORK/other"
+printf 'Intro\r\nAm  C  D  F\r\ncaf\351\r\n' > "$WORK/in/Some Band - A Song.txt"      # Windows line ends, not UTF-8
+printf '\000\001\002binary' > "$WORK/in/Broken.tab"
+say "import $WORK/in/Some Band - A Song.txt|$WORK/in/Broken.tab"; sleep 0.8
+check "a dropped .txt is copied in and opened, title from its name" "s['songs']==2 and s['tab']=='A Song' and 'added 1 file' in s['notice']"
+check "a file that is not text is refused by name" "'could not read Broken.tab' in s['notice']"
+F="$LIB/Some Band - A Song.tab"
+grep -q '^artist: Some Band$' "$F" && grep -q 'café' "$F" && ! grep -q $'\r' "$F" && ok "it is stored as clean UTF-8 with its artist" || bad "stored file: $(cat "$F")"
+before=$(cat "$F"); say "import $WORK/in/Some Band - A Song.txt"; sleep 0.8
+check "the same file again adds nothing"    "s['songs']==2 and '1 already here' in s['notice']"
+printf 'Em G\n' > "$WORK/in/Some Band - A Song.txt"; say "import $WORK/in/Some Band - A Song.txt"; sleep 0.8
+check "a different text becomes a version, not an overwrite" "s['songs']==2 and s['version']=='2'"
+[ "$(cat "$F")" = "$before" ] && ok "the first file is untouched" || bad "the first file changed"
+cp tests/fixtures/second.tab "$WORK/other/"
+say "folder $WORK/other"; sleep 0.8
+check "another folder: its songs, not the old ones" "s['songs']==1 and s['folder']=='$WORK/other'"
+printf 'G C D\n' > "$WORK/other/New - One.tab"; sleep 1.6
+check "the new folder is watched"           "s['songs']==2"
+defaults read dev.danielslater.tabs library.folder 2>/dev/null | grep -q "$WORK" && bad "the test changed the saved folder" || ok "the saved folder setting is left alone"
+# A saved choice is read at launch (given here as a launch argument, which macOS reads like a saved setting).
+kill $PID; wait $PID 2>/dev/null; exec 3>&-
+env TABS_TEST_FIFO="$FIFO" TABS_TEST_HIDDEN=1 "$APP" -ApplePersistenceIgnoreState YES -library.folder "$WORK/other" >>"$WORK/app.log" 2>&1 &
+PID=$!
+exec 3>"$FIFO"; sleep 2.5
+check "a chosen folder is used at the next launch" "s['folder']=='$WORK/other' and s['songs']==2"
+rm "$LIB"/*.tab
 fi
 
 echo

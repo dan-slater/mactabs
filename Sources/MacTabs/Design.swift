@@ -28,6 +28,26 @@ enum TunerMeter: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// ⌘, : the tabs folder, then the design forks.
+struct SettingsView: View {
+    @ObservedObject var library: Library
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Form {
+                Section("Tabs folder") {
+                    LabeledContent(library.shortDir) {
+                        Button("Choose…") { Panels.chooseFolder(for: library) }.disabled(Library.pinned != nil)
+                    }
+                    if Library.pinned != nil { Text("Set by TABS_DIR for this run.").font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+            .formStyle(.grouped).frame(width: 420).fixedSize(horizontal: false, vertical: true)
+            if DesignPanel.hasForks { DesignPanel() }
+        }
+    }
+}
+
 struct DesignPanel: View {
     static let hasForks = true
     @AppStorage("design.highway") private var highway: HighwayLayout = .strip
