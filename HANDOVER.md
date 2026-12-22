@@ -1,5 +1,41 @@
 # MacTabs (was tabs-app) — handover log
 
+## 🎸 0.3.0 READY ON A BRANCH: NEW-USER BASICS, TAKE REVIEW, SAFER COACH, HALF THE CPU (2026-12-22)
+
+**Goal:** Daniel: "what more can you build and test yourself", then "yes do all" (six items). Everything that does not
+need a real guitar, up to a release he only has to approve.
+
+**Where it is:** branch `v0.3.0-wip` (pushed; `master` untouched on GitHub), version 0.3.0, installed in
+`~/Applications`. NOT merged, tagged or released. `research/` stays uncommitted (public or private undecided).
+
+**What shipped on the branch**
+- **New users** (`Model.swift`): first run makes `~/Tabs` with the sample song; drop or File → Import (⌘O) `.tab`/`.txt`/
+  `.chart.json` (UTF-8, never overwrites, a different text under the same name becomes a version); Choose Tabs Folder.
+- **Take review** (`NoteJudge/TakeReview.swift`, card in `Game.swift`): after a song or on pause, where the song had to
+  wait longest. Says waiting time, never "wrong": the ear misses ~1 chord strum in 4. `k` = the voice coach on it (no camera).
+  `pitchbench review <play log> <song>` runs it on old logs. New logs carry `late_s` and `tries`.
+- **Coach safety** (`Coach.swift`, `Tuner.swift`): the app says how far to turn the peg; strip is green/red; a private
+  spoken cue goes into the model's audio when a string comes into tune; `Tuner.objection` cuts off a sentence that
+  contradicts the tuner. Needed: twice it called an in-tune string flat for 10 s+. That can snap a string.
+- **CPU:** meters publish at 15 Hz to their own small object. Tuner 42% → 23% of a core, play mode 11% → 6%.
+- **Build:** `build.noindex/`, updated in place (a deleted + remade bundle set off `duetexpertd` each time).
+- **CI** (`build.yml`): build, hidden tests with `EAR=judge` (no GPU there), README pictures as an artifact.
+
+**Tests:** `make test` 76/76 on the Mac (full listener), 75/75 on CI. Real coach sessions, synthetic plucks only.
+
+**Not done:** coach without headphones (needs ~20 s of sound from the speakers; ask first). No real guitar, camera or
+speaker yet. Drag and drop itself was not tried by hand (the import behind it is tested).
+
+**Waiting on Daniel:** the guitar test; merge + tag 0.3.0; meter and highway picks; Ultimate Guitar importer before Show HN.
+
+**Gotchas:** Daniel works on this Mac. `taskpolicy -b make`, one job at a time, or push and let CI build. Push over SSH:
+`git push git@github.com:dan-slater/mactabs.git`.
+
+Next: sessions/mactabs.md
+
+**Pointers:** drafts `~/dan-hub/articles/posting/mactabs-0.3.0/DRAFTS.md` (private); hand tracking
+`research/2026-12-22-vision-hands/README.md`.
+
 ## 🎸 TUNER + GEMINI LIVE VOICE COACH (2026-12-18)
 
 **Goal:** first step of the camera + model upgrade Daniel asked for: a tuner, with the new live model as the voice
@@ -75,6 +111,8 @@ Next: sessions/mactabs.md
   ~120 Hz, so low E/A lean on harmonics 2+ (PitchTracker's YIN copes; tested with the fundamental cut 20 dB).
 - **Play logs** `~/Library/Logs/MacTabs/play-*.jsonl`. `tools/align-chart.py` is a uv script; audio cache
   `~/Library/Caches/MacTabs/audio`. zsh does not word-split `$args`: pass key=value as separate words.
+- **More FIFO words (2026-12-22):** `import a|b`, `folder <path>`, `pause`, `gamecoach`, `object <string> <cents> <sentence>`,
+  `frame <jpg>`, `look dark|light`. `LEG=scroll|play|tuner|newuser` runs one part of `tests/ui.sh`; `COACH=1` adds real sessions.
 - **FIFO words** (tests): `play feed note pace set record playtab leave capo game` plus tuner ones `tuner lock <n>
   coach coachoff tunerstate`; `feed` goes to the tuner when it is open. `coach` from the FIFO runs bare (no camera, no speaker).
 - **Gemini Live Duplex (Live Interactions API), learned 2026-12-18:** POST `/v1beta/interactions` then
@@ -94,7 +132,9 @@ Next: sessions/mactabs.md
 
 - **Bigger plan (Daniel 2026-12-18, parked behind the quick demo):** camera on the guitar that gives tabs, watches the
   fingers and hears the playing. Duplex sees 1 frame/s, too slow for note-by-note: keep the on-device ear for notes,
-  add on-device hand tracking for fingers (untested; see `research/` GuiFiR study), Duplex as the coach. Publish via
+  add on-device hand tracking for fingers, Duplex as the coach. Hand tracking measured 2026-12-22: Apple Vision finds the
+  hand every time at ~7 ms a frame and picks the right place for a heard note 96.7% of the time (sound alone 89.9%), but
+  only with the frets' positions given. A fret finder is the missing piece; next is a 30 s webcam clip of Daniel. Publish via
   the danielslater.dev portfolio + an X video.
 - Waiting on Daniel from 2026-11-08: live test of the hybrid ear (card `mactabs-hybrid-ear-1108`), 10 s room recording
   (card `mactabs-room-rec-1108`), highway layout pick (Design → Highway; bake in, delete the fork), research folder
