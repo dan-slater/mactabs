@@ -15,3 +15,10 @@ jobs:
       - name: hidden UI tests
         run: EAR=judge tests/ui.sh
         timeout-minutes: 8
+      - name: README pictures
+        if: github.ref != 'refs/heads/master'
+        run: tests/shots.sh
+        timeout-minutes: 3
+      - uses: actions/upload-artifact@v4
+        if: github.ref != 'refs/heads/master'
+        with: { name: pictures, path: tests/shots/readme }
