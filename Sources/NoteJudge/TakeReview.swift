@@ -64,8 +64,9 @@ public struct TakeReview: Equatable {
     public static let inTime = 0.6
     /// A wait worth mentioning.
     public static let slow = 1.2
-    /// Longer than this the player stopped to do something else.
+    /// Longer than this with hardly a pluck, the player stopped to do something else. With plucks they were stuck.
     public static let away = 20.0
+    static func leftIt(_ p: Played) -> Bool { p.late > away && p.tries < 4 }
 
     public let title: String
     public let total: Int, played: Int, clean: Int, breaks: Int
@@ -78,10 +79,10 @@ public struct TakeReview: Equatable {
         title = chart.title
         total = chart.steps.count
         self.played = real.count
-        breaks = real.filter { $0.late > Self.away }.count
+        breaks = real.filter(Self.leftIt).count
         clean = real.filter { $0.late <= Self.inTime }.count
         var byShape: [String: [Played]] = [:]
-        for p in real where p.late <= Self.away { byShape[chart.steps[p.step].shape, default: []].append(p) }
+        for p in real where !Self.leftIt(p) { byShape[chart.steps[p.step].shape, default: []].append(p) }
         spots = byShape.values.compactMap { all -> (Double, Spot)? in
             let slow = all.filter { $0.late >= Self.slow }.sorted { $0.step < $1.step }
             guard let first = slow.first else { return nil }
@@ -103,5 +104,8 @@ public struct TakeReview: Equatable {
     }
 
     /// The card's lines, and the facts the voice coach gets.
-    public var lines: [String] { spots.isEmpty ? ["Nothing held you up."] : spots.map(Self.line) }
+    public var lines: [String] {
+        if !spots.isEmpty { return spots.map(Self.line) }
+        return [clean + breaks == played && breaks * 2 < played ? "Nothing held you up." : "No one place stood out."]
+    }
 }

@@ -286,11 +286,13 @@ tcheck "the coach's strip waits for a string"  "s['strip'][0]=='TUNER  waiting f
 say "feed $WORK/e2flat.wav"; sleep 1.6
 tcheck "a low E 12 cents flat reads as string 6, -12 cents (within 1.5)" "s.get('string')==6 and abs(s['cents']+12)<1.5 and s['live']"
 tcheck "…the strip tells the coach exactly that" "s['strip'][0]=='TUNER  string 6: 12 cents FLAT'"
+say "frame $PWD/$SHOTS/coach-frame-flat.jpg"
 tcheck "…and to turn the peg only a touch"  "s['strip'][1]=='ADVICE tighten just a touch'"
 tcheck "…and the string is not ticked"          "s['tuned']==[]"
 say "feed $WORK/a2.wav"; sleep 2.0
 tcheck "an A in tune reads as string 5 within 1.5 cents" "s.get('string')==5 and abs(s['cents'])<1.5"
-tcheck "…and is ticked after half a second in tune" "s['tuned']==[5] and 'in tune: 5 ' in s['strip'][2] and s['strip'][1]=='ADVICE leave it, it is in tune'"
+say "frame $PWD/$SHOTS/coach-frame-tuned.jpg"
+tcheck "…and is ticked after half a second in tune" "s['tuned']==[5] and 'in tune: 5 ' in s['strip'][2] and s['strip'][1]=='ADVICE STOP, leave this string alone'"
 say "lock 4"; say "feed $WORK/c3.wav"; sleep 1.6
 tcheck "locked to string 4, a C reads as D two semitones flat" "s.get('string')==4 and abs(s['cents']+200)<2 and s['locked']==4 and 'about 2 semitones FLAT' in s['strip'][0] and s['strip'][1]=='ADVICE tighten slowly, plucking as you go'"
 say "lock 5"; say "feed $WORK/a2sharp.wav"; sleep 1.6
@@ -300,6 +302,19 @@ say "lock 5"; say "lock 4"
 say "lock 4"; say "feed $WORK/hum.wav"; sleep 2.8
 tcheck "quiet mains hum is not read as a string" "not s['live'] and s['locked']==0"
 shot 08-tuner
+
+echo "== the app cuts the coach off when it goes against the tuner"
+objects(){ # objects <string> <cents> <sentence> <expected start>
+  : > "$OUT"; say "object $1 $2 $3"; for _ in $(seq 40); do [ -s "$OUT" ] && break; sleep 0.05; done
+  case "$(cat "$OUT")" in "$4"*) ok "$2 cents, \"$3\" → $4";; *) bad "$2 cents, \"$3\" → $(cat "$OUT")";; esac
+}
+objects 6 1   "Still just a tiny bit flat on six, so give" "String 6 is in tune"
+objects 6 1   "Six is in tune now, not flat any more"      "fine"
+objects 6 1   "Next up is string five, it may be flat"     "fine"
+objects 6 1   "Lovely, that one sounds good"               "fine"
+objects 6 -12 "That one is a little flat, tighten it"      "fine"
+objects 6 -12 "Loosen that one a touch"                    "String 6 is flat"
+objects 2 30  "Tighten it a little"                        "String 2 is sharp"
 
 if [ -n "${COACH:-}" ]; then
   echo "== voice coach (COACH=1: one real Gemini Live session of about 30 s; no camera, no speaker)"
@@ -313,10 +328,15 @@ if [ -n "${COACH:-}" ]; then
   tcheck "12 cents is never called a big turn" "not any(w in s['said'].lower() for w in ('quarter','half','full turn','good turn','decent turn','big turn','whole turn'))"
   echo "  coach, flat low E: $(tstate | field said)"
   before=$(tstate | python3 -c "import json,sys; print(len(json.loads(sys.stdin.readline())['said']))")
-  for i in 1 2 3 4; do say "feed $WORK/e2.wav"; sleep 3; done
+  for i in 1 2; do say "feed $WORK/e2.wav"; sleep 3; done
+  late=$(tstate | python3 -c "import json,sys; print(len(json.loads(sys.stdin.readline())['spoken']))")
+  for i in 1 2 3; do say "feed $WORK/e2.wav"; sleep 3; done
+  # Six seconds is time to finish an old sentence; after that a turn of the peg would be bad advice.
+  tcheck "it never asks for more turning on a string that is in tune" "not any(w in s['spoken'][$late:].lower() for w in ('flat','tighten','keep turning','still a'))"
   # It words this freely: "in tune", "six is in", or it just sends the player to another string.
   tcheck "once it is in tune the coach says so or moves on" "any(w in s['said'][$before:].lower() for w in ('in tune',' is in',' is good','got it','right there','perfect','string five','string four','string three','string two','string one','fifth','fourth','third','second','first'))"
   echo "  coach, after it came into tune: $(tstate | python3 -c "import json,sys; print(json.loads(sys.stdin.readline())['said'][$before:])")"
+  echo "  cut off by the app: $(tstate | field cutOff)"
   say coachoff; sleep 0.8
   tcheck "the coach switches off" "s['coach']=='off'"
 fi

@@ -114,6 +114,11 @@ final class Tuner: ObservableObject {
             self.coach.mic(x, rate: rate)
         }
         coach.strip = { [weak self] in self?.strip ?? [] }
+        coach.stripColour = { [weak self] in self?.stripColour ?? .black }
+        coach.objection = { [weak self] said in
+            guard let self, let r = self.reading, self.live else { return nil }
+            return Self.objection(to: said, string: r.string, cents: r.cents)
+        }
     }
 
     // MARK: control
@@ -172,7 +177,12 @@ final class Tuner: ObservableObject {
         lastHeard = now
         if abs(cents) <= Self.close {
             // Held in tune for half a second: ticked.
-            if let since = closeSince[s] { if now - since >= 0.5 { tuned.insert(s) } } else { closeSince = [s: now] }
+            if let since = closeSince[s] {
+                if now - since >= 0.5, tuned.insert(s).inserted {
+                    let left = (1...strings.count).filter { !tuned.contains($0) }.max()
+                    coach.whisper("Tuner. String \(s) is in tune. Finished. " + (left.map { "Next is string \($0)." } ?? "All strings are in tune."))
+                }
+            } else { closeSince = [s: now] }
         } else {
             closeSince = [:]
             if abs(cents) > 12 { tuned.remove(s) }
@@ -203,13 +213,40 @@ final class Tuner: ObservableObject {
     static func turn(_ cents: Double) -> String {
         let way = cents < 0 ? "tighten" : "loosen"
         switch abs(cents) {
-        case ...close: return "leave it, it is in tune"
+        case ...close: return "STOP, leave this string alone"
         case ...10: return "\(way) a hair, barely move the peg"
         case ...25: return "\(way) just a touch"
         case ...60: return "\(way) a little, less than a quarter turn"
         case ..<150: return "\(way) about a quarter turn, then pluck"
         default: return "\(way) slowly, plucking as you go"
         }
+    }
+
+    /// The line that replaces a coach's sentence which goes against the reading: more turning on a string
+    /// that is in tune, or turning it the wrong way. Nil when the sentence is fine.
+    static func objection(to said: String, string: Int, cents: Double) -> String? {
+        let t = said.lowercased()
+        let numbers = ["one", "two", "three", "four", "five", "six"], order = ["first", "second", "third", "fourth", "fifth", "sixth"]
+        // About another string: not this reading's business.
+        for k in 1...6 where k != string {
+            if t.contains("string \(numbers[k - 1])") || t.contains("string \(k)") || t.contains("\(order[k - 1]) string") { return nil }
+        }
+        func has(_ w: [String]) -> Bool { w.contains(where: t.contains) }
+        let up = has(["flat", "tighten", "too low"]), down = has(["sharp", "loosen", "too high"])
+        if abs(cents) <= close {
+            guard up || down || has(["keep turning", "bit more", "little more"]), !has(["in tune", "not flat", "not sharp", "no longer", "was flat", "was sharp"]) else { return nil }
+            return "String \(string) is in tune. Stop there."
+        }
+        if cents < 0, down, !up { return "String \(string) is flat: tighten it." }
+        if cents > 0, up, !down { return "String \(string) is sharp: loosen it." }
+        return nil
+    }
+
+    /// The colour behind the strip: green in tune, red not yet, black when nothing sounds. The coach once
+    /// went on calling an in-tune string flat from the words alone, and over-tightening snaps strings.
+    var stripColour: NSColor {
+        guard let r = reading, live else { return .black }
+        return abs(r.cents) <= Self.close ? NSColor(red: 0, green: 0.45, blue: 0.12, alpha: 1) : NSColor(red: 0.55, green: 0.05, blue: 0.05, alpha: 1)
     }
 
     /// What the coach is shown at the top of each camera frame: the exact reading, what to do
@@ -233,7 +270,8 @@ final class Tuner: ObservableObject {
         var o: [String: Any] = [
             "open": open, "live": live, "mic": micOn, "level": level.isFinite ? Double(level) : -120,
             "tuned": tuned.sorted(), "locked": locked ?? 0, "tuning": tuning, "strip": strip, "message": message,
-            "coach": coach.stateName, "caption": coach.caption, "said": coach.said, "frames": coach.framesSent,
+            "coach": coach.stateName, "caption": coach.caption, "said": coach.said,
+            "spoken": coach.spoken, "cutOff": coach.cutOff, "frames": coach.framesSent,
             "speechBytes": coach.speechBytes, "coachSeconds": coach.seconds,
         ]
         if let r = reading { o["string"] = r.string; o["note"] = name(r.string); o["cents"] = r.cents; o["hz"] = r.hz }

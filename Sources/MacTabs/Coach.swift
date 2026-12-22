@@ -27,6 +27,14 @@ final class Coach: ObservableObject {
 
     /// The lines for the top of each frame (three at most).
     var strip: () -> [String] = { [] }
+    var stripColour: () -> NSColor = { .black }
+    /// Given the sentence being spoken: what to say instead when it goes against the app's own reading, else nil.
+    var objection: (String) -> String? = { _ in nil }
+    /// What the player got to hear: `said` without the sentences that were cut off.
+    private(set) var spoken = ""
+    private(set) var cutOff: [String] = []
+    private var sentence = "", muted = false
+    private let whisperer = Whisperer()
     let camera = Camera()
 
     /// A forgotten session is cut off here.
@@ -53,6 +61,15 @@ final class Coach: ObservableObject {
     how many cents flat or sharp it is, or that it is in tune. The ADVICE line says which way to turn the peg and how \
     far. The last line lists which strings are already in tune and which are still to do. String 6 is the lowest and \
     thickest (low E), string 1 the highest (high E).
+
+    The strip changes colour. GREEN means the string sounding now is in tune: tell them to stop turning and go on to \
+    the next string still to do. RED means it is not in tune yet. BLACK means nothing is sounding. The strip updates \
+    every second and your last look may be old, so go by the newest frame each time you speak, and never ask for \
+    another turn of the peg unless the newest strip is RED.
+
+    You will also hear a computer voice that starts with the word "Tuner". That is the app telling you what just \
+    changed. The player cannot hear it, so do not answer it or mention it. When it says a string is in tune, that \
+    string is finished: drop what you were going to say, tell the player it is in tune, and go to the next one.
 
     How to coach:
     Talk like a relaxed friend who plays, in short spoken sentences. Say one thing, then let them tune. \
@@ -83,6 +100,7 @@ final class Coach: ObservableObject {
         }
         self.bare = bare
         state = .connecting
+        spoken = ""; cutOff = []; sentence = ""; muted = false
         caption = ""; said = ""; transcript = ""; seconds = 0; framesSent = 0; speechBytes = 0
         let link = Link(key: key)
         self.link = link
@@ -93,7 +111,7 @@ final class Coach: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.speechBytes += pcm.count
-                if !self.bare { self.speaker.play(pcm) }
+                if !self.bare && !self.muted { self.speaker.play(pcm) }
             }
         }
         link.onClosed = { [weak self, weak link] why in
@@ -145,11 +163,26 @@ final class Coach: ObservableObject {
                 Task { @MainActor in self?.tick() }
             }
         case "output.transcript.start":
-            if e["source"] as? String == "model" { transcript = e["transcript_id"] as? String ?? ""; caption = "" }
+            if e["source"] as? String == "model" {
+                transcript = e["transcript_id"] as? String ?? ""
+                caption = ""; sentence = ""; muted = false
+            }
         case "output.transcript.delta":
             guard e["transcript_id"] as? String == transcript, e["transcription_type"] as? String != "interim",
                   let text = e["text"] as? String else { return }
             said += text
+            sentence += text
+            if !muted, let instead = objection(sentence) {
+                // The model acts on what it saw seconds ago; the reading is now. The app wins.
+                muted = true
+                cutOff.append(sentence.trimmingCharacters(in: .whitespaces))
+                speaker.hush()
+                caption = instead
+            }
+            let ended = text.trimmingCharacters(in: .whitespaces).last.map { ".!?".contains($0) } ?? false
+            guard !muted else { if ended { sentence = ""; muted = false }; return }
+            spoken += text
+            if ended { sentence = "" }
             // Captions hold the sentence being spoken, not the whole session.
             caption = String((caption + text).suffix(140)).trimmingCharacters(in: .whitespaces)
         case "error":
@@ -170,8 +203,15 @@ final class Coach: ObservableObject {
             state = .failed("coach stopped after \(Self.limit / 60) minutes (k starts it again)")
             return
         }
-        link.frame(Camera.frame(bare ? nil : camera.image(), strip: strip()))
+        link.frame(Camera.frame(bare ? nil : camera.image(), strip: strip(), colour: stripColour()))
         framesSent += 1
+    }
+
+    /// Tell the model something the player does not hear: spoken into its microphone audio only.
+    /// It takes no text while a session runs, and reacts to sound much sooner than to a picture.
+    func whisper(_ text: String) {
+        guard state == .live else { return }
+        whisperer.render(text) { pcm in Link.current?.whisper(pcm) }
     }
 
     /// Mic samples from the tuner's feed (any queue).
@@ -315,8 +355,21 @@ final class Link {
         socket?.send(.string(String(decoding: d, as: UTF8.self))) { _ in }
     }
 
-    private func sendAudio(_ pcm: Data) {
+    /// 16 kHz mono samples to mix into what the model hears next.
+    func whisper(_ x: [Int16]) { q.async { [self] in cue.append(contentsOf: x) } }
+    private var cue: [Int16] = []
+
+    private func sendAudio(_ block: Data) {
         lastSent = Listener.now()
+        var pcm = Data(block)
+        if !cue.isEmpty {
+            let n = min(cue.count, pcm.count / 2)
+            pcm.withUnsafeMutableBytes { raw in
+                let s = raw.bindMemory(to: Int16.self)
+                for i in 0..<n { s[i] = Int16(clamping: Int(s[i]) / 4 + Int(cue[i])) }   // the room quieter under it
+            }
+            cue.removeFirst(n)
+        }
         send(["event_type": "input.audio.append", "data": pcm.base64EncodedString()])
     }
 
@@ -385,6 +438,34 @@ final class Link {
     }
 }
 
+/// Turns a line into speech samples without playing it (the Mac's own voice, 16 kHz mono).
+final class Whisperer {
+    private let synth = AVSpeechSynthesizer()
+
+    func render(_ text: String, done: @escaping ([Int16]) -> Void) {
+        let u = AVSpeechUtterance(string: text)
+        u.voice = AVSpeechSynthesisVoice(language: "en-US")
+        var x: [Float] = [], rate = 22050.0, finished = false
+        synth.write(u) { buf in
+            guard let b = buf as? AVAudioPCMBuffer, !finished else { return }
+            let n = Int(b.frameLength)
+            if n == 0 {   // an empty buffer ends the line
+                finished = true
+                let step = rate / 16000, count = Int(Double(x.count) / step)
+                done((0..<count).map { i in
+                    let p = Double(i) * step, k = Int(p), f = Float(p - Double(k))
+                    let v = x[k] * (1 - f) + (k + 1 < x.count ? x[k + 1] : 0) * f
+                    return Int16(max(-1, min(1, v)) * 30000)
+                })
+                return
+            }
+            rate = b.format.sampleRate
+            if let c = b.floatChannelData { for i in 0..<n { x.append(c[0][i]) } }
+            else if let c = b.int16ChannelData { for i in 0..<n { x.append(Float(c[0][i]) / 32768) } }
+        }
+    }
+}
+
 /// Plays the coach's voice (24 kHz 16-bit mono PCM, as it arrives).
 final class Speaker {
     private var engine: AVAudioEngine?
@@ -410,6 +491,13 @@ final class Speaker {
             for i in 0..<n { buf.floatChannelData![0][i] = Float(Int16(littleEndian: s[i])) / 32768 }
         }
         player.scheduleBuffer(buf)
+    }
+
+    /// Drop what is still waiting to be played.
+    func hush() {
+        guard engine != nil else { return }
+        player.stop()
+        player.play()
     }
 
     func stop() {
@@ -477,7 +565,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
 
     /// What the coach sees: the app's lines on a black band, the camera picture under it
     /// (640 wide, the size Google asks for; a plain ground when there is no picture).
-    static func frame(_ image: CGImage?, strip: [String]) -> Data {
+    static func frame(_ image: CGImage?, strip: [String], colour: NSColor = .black) -> Data {
         let band = 84, w = 640, h = 360 + band
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4,
                                    hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
@@ -495,13 +583,13 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             cg.draw(image, in: CGRect(x: (CGFloat(w) - iw) / 2, y: (360 - ih) / 2, width: iw, height: ih))
             cg.restoreGState()
         }
-        NSColor.black.setFill()
+        colour.setFill()
         NSRect(x: 0, y: 360, width: w, height: band).fill()
         let sizes: [CGFloat] = [21, 21, 15], ys: [CGFloat] = [413, 387, 365]
         for (i, line) in strip.prefix(3).enumerated() {
             (line as NSString).draw(at: NSPoint(x: 12, y: ys[i]), withAttributes: [
                 .font: NSFont.monospacedSystemFont(ofSize: sizes[i], weight: .bold),
-                .foregroundColor: i == 0 ? NSColor.white : NSColor(white: 0.8, alpha: 1)])
+                .foregroundColor: i == 0 ? NSColor.white : NSColor(white: 0.9, alpha: 1)])
         }
         NSGraphicsContext.restoreGraphicsState()
         return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.8]) ?? Data()
