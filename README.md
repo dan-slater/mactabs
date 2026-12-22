@@ -6,14 +6,14 @@ Put your hands on the guitar, hit space, and the tab scrolls at a speed you set 
 Say "faster" or "slower" to adjust it without letting go of the neck. Chord diagrams for every
 chord in the song sit beside the text.
 
-![MacTabs in light mode](docs/screenshot-light.png)
+![A song in MacTabs, light mode](docs/screenshot-light.png)
 
 Plain text in, plain text out: a song is a `.tab` file in `~/Tabs` with a few lines of
 frontmatter above ordinary ASCII tab. No account, no database, no sync. Native SwiftUI + AppKit,
 one dependency ([Fretboard](https://github.com/itsmeichigo/Fretboard), MIT, for the chord
 diagrams and the chords-db it bundles). Follows the system Light/Dark setting.
 
-![MacTabs in dark mode](docs/screenshot-dark.png)
+![The same song in dark mode](docs/screenshot-dark.png)
 
 ## Install
 
@@ -73,6 +73,8 @@ cents (+ sharp, − flat), and ticks a string once it holds within ±4 cents for
 half a step. The pitch is read on the Mac (YIN, `Sources/NoteJudge/PitchTracker.swift`) and
 nothing leaves it.
 
+![The tuner: an A eleven cents flat](docs/tuner.png)
+
 **Voice coach (`k`, optional):** Google's Gemini Live Duplex (`gemini-live-duplex-1`) listens,
 watches the camera and talks you through it. The model cannot hear a few cents, so the app prints
 its own reading, and how far to turn the peg, across the top of every frame it sends. The model can
@@ -91,6 +93,8 @@ applied; a chord sheet has nothing to play. A hand-made or generated chart next 
 towards a hit line, fret numbers on the notes; the highway stops at each note until you play
 that pitch into the Mac's microphone. It judges **pitch, not string**: any string and fret that
 sounds the note counts. Voice commands switch off while you play (they share the mic).
+
+![Play mode after a take: where the song waited](docs/play.png)
 
 When you finish, or pause part way, a card shows where the song had to wait for you longest. It
 reports waiting time, not mistakes, because the ear misses some good strums. `k` then talks it

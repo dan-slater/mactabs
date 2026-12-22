@@ -353,6 +353,8 @@ struct ContentView: View {
                             let p = w.dropFirst(7).split(separator: " ", maxSplits: 2).map(String.init)
                             let s = (Tuner.objection(to: p[2], string: Int(p[0]) ?? 6, cents: Double(p[1]) ?? 0) ?? "fine") + "\n"
                             if let out = FileHandle(forWritingAtPath: path + ".out") { out.seekToEndOfFile(); out.write(Data(s.utf8)) }
+                        } else if w.hasPrefix("look ") {     // "look dark": for the README pictures
+                            NSApp.appearance = NSAppearance(named: w == "look dark" ? .darkAqua : .aqua)
                         } else if w.hasPrefix("frame ") {    // the picture the coach would get now, to a file
                             try? Camera.frame(nil, strip: tuner.strip, colour: tuner.stripColour).write(to: URL(fileURLWithPath: String(w.dropFirst(6))))
                         } else if w == "tunerstate" {
