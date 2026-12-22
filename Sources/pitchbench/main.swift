@@ -471,6 +471,11 @@ func suite(_ manifest: URL, _ cfg: NoteJudge.Config, json: URL?, post: URL? = ni
         let r = simulate(ear, chart)
         lock.lock(); results[n] = r; lock.unlock()
     }
+    if let i = CommandLine.arguments.firstIndex(of: "--steps"), i + 1 < CommandLine.arguments.count {
+        // Every step of every take, in order: was it heard, and how long after the pluck (seconds).
+        let out = zip(rows, results).map { r, res in ["take": r[0], "steps": res.map { ["hit": $0.hit, "latency": $0.latency.isFinite ? $0.latency : -9] as [String: Any] }] as [String: Any] }
+        try JSONSerialization.data(withJSONObject: out).write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+    }
     var report: [String: [String: Double]] = [:]
     func line(_ name: String, _ r: [StepResult]) {
         let hits = r.filter(\.hit), lat = hits.map(\.latency).filter { $0.isFinite }
