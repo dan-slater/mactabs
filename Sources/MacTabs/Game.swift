@@ -2,6 +2,17 @@ import AVFoundation
 import SwiftUI
 import NoteJudge
 
+/// What the mic hears right now, apart from `Game` so that only the small meter redraws with it.
+final class GameMeter: ObservableObject {
+    struct Heard: Equatable {
+        var note: Int?
+        /// How sharp/flat the heard note is (tuner readout), whole cents.
+        var cents: Int?
+        var level: Float = -120
+    }
+    @Published fileprivate(set) var now = Heard()
+}
+
 /// Play mode ("wait mode"): a chart scrolls towards the hit line and stops at each note until
 /// the guitar plays that pitch into the mic. Judged by pitch, not by string: any string/fret
 /// that sounds the note counts.
@@ -9,10 +20,7 @@ import NoteJudge
 final class Game: ObservableObject {
     @Published private(set) var chart: Chart?
     @Published private(set) var index = 0                 // the next step to play
-    @Published private(set) var heard: Int?
-    /// How sharp/flat the heard note is (tuner readout).
-    @Published private(set) var cents: Float?
-    @Published private(set) var level: Float = -120
+    let meter = GameMeter()
     @Published private(set) var latencies: [Double] = []
     @Published private(set) var plucks = 0                // pitched onsets heard while playing
     @Published private(set) var paused = false
@@ -67,9 +75,8 @@ final class Game: ObservableObject {
             guard let self else { return }
             let now = Listener.now()
             if self.chart != nil, now - self.lastLevelLog > 1 { self.lastLevelLog = now; self.write(["event": "level", "rms_db": level.isFinite ? Int(level) : -120]) }
-            if self.heard != note { self.heard = note }
-            self.cents = cents
-            self.level = level
+            let next = GameMeter.Heard(note: note, cents: cents.flatMap { $0.isFinite ? Int($0.rounded()) : nil }, level: level.isFinite ? level.rounded() : -120)
+            if next != self.meter.now { self.meter.now = next }
         }
         listener.onAlternate = { [weak self] step in
             guard let self, step == self.index, self.capo > 0, !self.capoOff else { return }
@@ -321,6 +328,28 @@ final class Game: ObservableObject {
 
 // MARK: - the view
 
+/// The mic level, the note it hears and how far out of tune that is.
+struct MicMeter: View {
+    @ObservedObject var meter: GameMeter
+
+    var body: some View {
+        let v = CGFloat(min(1, max(0, (Double(meter.now.level) + 70) / 60)))
+        HStack(spacing: 6) {
+            Image(systemName: "mic.fill").foregroundStyle(.red)
+            ZStack(alignment: .leading) {
+                Capsule().fill(.quaternary).frame(width: 60, height: 6)
+                Capsule().fill(v > 0.9 ? Color.orange : Color.green).frame(width: 60 * v, height: 6)
+            }
+            Text(meter.now.note.map(NoteJudge.name) ?? "–").frame(width: 34, alignment: .leading)
+            if meter.now.note != nil, let c = meter.now.cents {
+                Text(String(format: "%+d¢", c)).monospacedDigit().frame(width: 44, alignment: .leading)
+                    .foregroundStyle(abs(c) > 20 ? Color.orange : Color.secondary)
+                    .help("How far the note sits from in tune (cents). Over ±20 and the string wants tuning.")
+            }
+        }
+    }
+}
+
 /// After a take (or paused in one): where the song had to wait, and the coach to talk about it.
 struct ReviewCard: View {
     let review: TakeReview
@@ -417,16 +446,7 @@ struct PlayView: View {
             }
             Spacer()
             if game.micOn {
-                HStack(spacing: 6) {
-                    Image(systemName: "mic.fill").foregroundStyle(.red)
-                    meter
-                    Text(game.heard.map(NoteJudge.name) ?? "–").frame(width: 34, alignment: .leading)
-                    if game.heard != nil, let c = game.cents {
-                        Text(String(format: "%+.0f¢", c)).monospacedDigit().frame(width: 44, alignment: .leading)
-                            .foregroundStyle(abs(c) > 20 ? Color.orange : Color.secondary)
-                            .help("How far the note sits from in tune (cents). Over ±20 and the string wants tuning.")
-                    }
-                }
+                MicMeter(meter: game.meter)
             } else {
                 Label("no mic", systemImage: "mic.slash").foregroundStyle(.secondary)
             }
@@ -439,14 +459,6 @@ struct PlayView: View {
         .padding(.horizontal, 14).padding(.vertical, 8)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
         .padding(12)
-    }
-
-    private var meter: some View {
-        let v = CGFloat(min(1, max(0, (Double(game.level) + 70) / 60)))
-        return ZStack(alignment: .leading) {
-            Capsule().fill(.quaternary).frame(width: 60, height: 6)
-            Capsule().fill(v > 0.9 ? Color.orange : Color.green).frame(width: 60 * v, height: 6)
-        }
     }
 
     private var summary: String {

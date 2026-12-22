@@ -61,6 +61,20 @@ final class AudioFeed {
     }
 }
 
+/// What the tuner's meter shows. Apart from `Tuner` so that only the tuner pane redraws with it:
+/// published from `Tuner` itself, 44 readings a second laid out the whole app each time (40% of a core).
+final class TunerReadout: ObservableObject {
+    struct Shown: Equatable {
+        var reading: Tuner.Reading?
+        var live = false
+        /// Whole dB: finer steps are not visible.
+        var level: Float = -120
+    }
+    @Published fileprivate(set) var now = Shown()
+    /// Times a second at most; the needle's own animation fills in between.
+    fileprivate static let rate = 15.0
+}
+
 /// The tuner: one string at a time, heard through the mic and read to the cent on the Mac.
 /// Nothing leaves the Mac unless the voice coach (`Coach`) is switched on.
 @MainActor
@@ -77,10 +91,13 @@ final class Tuner: ObservableObject {
     static let close = 4.0
 
     @Published private(set) var open = false
-    @Published private(set) var reading: Reading?
+    private(set) var reading: Reading?
     /// The reading is of a string sounding now (false: the last one, held for a moment).
-    @Published private(set) var live = false
-    @Published private(set) var level: Float = -120
+    private(set) var live = false
+    private(set) var level: Float = -120
+    /// The same three for the screen, at the screen's pace.
+    let readout = TunerReadout()
+    private var shownAt = 0.0
     @Published private(set) var tuned: Set<Int> = []
     /// Tune this string whatever is heard (click a string, or 1–6); nil picks the nearest.
     @Published var locked: Int?
@@ -128,6 +145,7 @@ final class Tuner: ObservableObject {
         strings = Chart.openStrings(tuning)
         self.tuning = (tuning ?? "").isEmpty ? "EADGBE" : tuning!
         reading = nil; live = false; tuned = []; locked = nil; closeSince = [:]; message = ""
+        show(now: Listener.now(), force: true)
         open = true
         guard mic else { return }
         AVCaptureDevice.requestAccess(for: .audio) { ok in
@@ -162,7 +180,8 @@ final class Tuner: ObservableObject {
     private func heard(_ hz: Double?, level: Float) {
         guard open else { return }
         self.level = level
-        let now = Listener.now()
+        let now = Listener.now(), wasLive = live
+        defer { show(now: now, force: live != wasLive) }
         guard let hz else {
             live = false
             closeSince = [:]
@@ -187,6 +206,14 @@ final class Tuner: ObservableObject {
             closeSince = [:]
             if abs(cents) > 12 { tuned.remove(s) }
         }
+    }
+
+    private func show(now: Double, force: Bool) {
+        guard force || now - shownAt >= 1 / TunerReadout.rate else { return }
+        let next = TunerReadout.Shown(reading: reading, live: live, level: level.isFinite ? level.rounded() : -120)
+        guard next != readout.now else { return }
+        shownAt = now
+        readout.now = next
     }
 
     // MARK: words
@@ -284,13 +311,14 @@ final class Tuner: ObservableObject {
 
 struct TunerView: View {
     @ObservedObject var tuner: Tuner
+    @ObservedObject var readout: TunerReadout
     @ObservedObject var coach: Coach
     @AppStorage("design.tunerMeter") private var meter: TunerMeter = .needle
     @State private var showDesign = false
 
-    private var cents: Double? { tuner.reading?.cents }
+    private var cents: Double? { readout.now.reading?.cents }
     private var good: Bool { (cents.map { abs($0) <= Tuner.close } ?? false) }
-    private var ink: Color { tuner.reading == nil ? .secondary : good ? .green : .primary }
+    private var ink: Color { readout.now.reading == nil ? .secondary : good ? .green : .primary }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -338,10 +366,10 @@ struct TunerView: View {
     private var dial: some View {
         VStack(spacing: 18) {
             VStack(spacing: 2) {
-                Text(tuner.reading.map { tuner.letter($0.string) } ?? "–")
+                Text(readout.now.reading.map { tuner.letter($0.string) } ?? "–")
                     .font(.system(size: 110, weight: .bold, design: .rounded)).foregroundStyle(ink)
-                    .opacity(tuner.live || tuner.reading == nil ? 1 : 0.45)
-                Text(tuner.reading.map { "string \($0.string) · \(tuner.name($0.string)) · " + String(format: "%.1f Hz", $0.hz) } ?? "pluck a string")
+                    .opacity(readout.now.live || readout.now.reading == nil ? 1 : 0.45)
+                Text(readout.now.reading.map { "string \($0.string) · \(tuner.name($0.string)) · " + String(format: "%.1f Hz", $0.hz) } ?? "pluck a string")
                     .font(.callout).foregroundStyle(.secondary).monospacedDigit()
             }
             Group {
@@ -350,7 +378,7 @@ struct TunerView: View {
                 case .bar: BarMeter(cents: cents, good: good)
                 }
             }
-            .opacity(tuner.live || tuner.reading == nil ? 1 : 0.45)
+            .opacity(readout.now.live || readout.now.reading == nil ? 1 : 0.45)
             Text(words).font(.title3.weight(.medium)).foregroundStyle(ink).monospacedDigit()
             pills
         }
@@ -367,7 +395,7 @@ struct TunerView: View {
     private var pills: some View {
         HStack(spacing: 10) {
             ForEach(Array((1...tuner.strings.count).reversed()), id: \.self) { s in
-                let on = tuner.reading?.string == s, done = tuner.tuned.contains(s)
+                let on = readout.now.reading?.string == s, done = tuner.tuned.contains(s)
                 Button { tuner.lock(s) } label: {
                     VStack(spacing: 3) {
                         Text(tuner.letter(s)).font(.system(size: 20, weight: .semibold, design: .rounded))
@@ -390,7 +418,7 @@ struct TunerView: View {
             if tuner.micOn {
                 HStack(spacing: 6) {
                     Image(systemName: "mic.fill").foregroundStyle(.red)
-                    let v = CGFloat(min(1, max(0, (Double(tuner.level) + 70) / 60)))
+                    let v = CGFloat(min(1, max(0, (Double(readout.now.level) + 70) / 60)))
                     ZStack(alignment: .leading) {
                         Capsule().fill(.quaternary).frame(width: 60, height: 6)
                         Capsule().fill(v > 0.9 ? Color.orange : Color.green).frame(width: 60 * v, height: 6)

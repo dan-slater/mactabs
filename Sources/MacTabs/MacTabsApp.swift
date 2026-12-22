@@ -141,7 +141,7 @@ struct ContentView: View {
           .navigationSplitViewColumnWidth(min: 180, ideal: 240)
         } detail: {
             if tuner.open {
-                TunerView(tuner: tuner, coach: tuner.coach)
+                TunerView(tuner: tuner, readout: tuner.readout, coach: tuner.coach)
             } else if game.chart != nil {
                 PlayView(game: game)
             } else if let tab = player.tab {
