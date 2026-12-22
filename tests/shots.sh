@@ -25,3 +25,4 @@ for look in light dark; do
   say leave; say tuner; sleep 0.4; say "feed $W/e.wav"; sleep 1.6; say "feed $W/a.wav"; sleep 1.4; snap tuner
   say leave; exec 3>&-; kill $PID; wait $PID 2>/dev/null
 done
+ls "$OUT"/*.png >/dev/null   # the exit code: pictures were taken (not the closed app's)
