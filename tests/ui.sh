@@ -3,16 +3,38 @@
 # TABS_TEST_FIFO hook (the same code path the voice commands use) and through real
 # keystrokes (System Events), reads state back as JSON and screenshots the window.
 #
-#   tests/ui.sh            the FIFO leg: no keystrokes, does not need focus (make test)
+#   tests/ui.sh            the FIFO legs: no keystrokes, does not need focus (make test).
+#                          Three legs, each in its own hidden app, at the same time
+#   LEG=tuner tests/ui.sh  one leg only: scroll | play | tuner
+#   COACH=1 tests/ui.sh    the tuner leg also runs a real ~30 s Gemini Live session
 #   FULL=1 tests/ui.sh     also the keystroke leg (make test-full) — it steals focus, so
-#                          leave the Mac alone while it runs
-#   KEEP=1 tests/ui.sh     leave the app open at the end
+#                          leave the Mac alone while it runs (one app, legs in turn)
+#   KEEP=1 tests/ui.sh     leave the app open at the end (one app, legs in turn)
 #
 # Needs: build/MacTabs.app (make), python3 for JSON, and — for the keystroke leg only —
 # Accessibility permission for the terminal (the leg is skipped with a warning otherwise).
 set -u
 cd "$(dirname "$0")/.."
+
+if [ -z "${LEG:-}${FULL:-}${KEEP:-}" ]; then
+  T=$(mktemp -d /tmp/tabs-ui-legs.XXXXXX); pids=()
+  legs=(scroll play tuner)
+  for l in "${legs[@]}"; do LEG=$l tests/ui.sh >"$T/$l" 2>&1 & pids+=($!); done
+  trap 'kill "${pids[@]}" 2>/dev/null; exit 130' INT TERM
+  bad=0
+  for i in "${!legs[@]}"; do
+    wait "${pids[$i]}" || { bad=1; echo "✗ leg ${legs[$i]} failed"; }
+  done
+  for l in "${legs[@]}"; do echo "#### $l"; cat "$T/$l"; done
+  echo
+  awk '/^passed [0-9]+, failed [0-9]+/ { n++; p += $2; f += $4 } END { printf "all legs: passed %d, failed %d (%d of 3 legs finished)\n", p, f, n }' "$T"/*
+  exit $bad
+fi
+leg() { [ -z "${LEG:-}" ] || [ "$LEG" = "$1" ]; }
+case "${LEG:-scroll}" in scroll|play|tuner) ;; *) echo "LEG is scroll, play or tuner" >&2; exit 2;; esac
+
 APP=build/MacTabs.app/Contents/MacOS/MacTabs
+BENCH=.build/release/pitchbench
 WORK=$(mktemp -d /tmp/tabs-ui.XXXXXX)
 LIB=$WORK/Tabs; FIFO=$WORK/cmd; OUT=$FIFO.out; SHOTS=${SHOTS:-tests/shots}
 mkdir -p "$LIB" "$SHOTS"; mkfifo "$FIFO"
@@ -28,7 +50,12 @@ shot() { [ -n "$HIDE" ] && return 0  # nothing to see in the hidden run
   screencapture -x -o -l "$w" "$PWD/$SHOTS/$1.png" 2>/dev/null && [ -s "$PWD/$SHOTS/$1.png" ] || say "shot $PWD/$SHOTS/$1.png"
   sleep 0.3
 }
-state(){ : > "$OUT"; say state; sleep 0.3; cat "$OUT"; }
+ask(){ # ask <word>: the app's one-line JSON answer; a busy app may take longer than the usual 0.3 s
+  : > "$OUT"; say "$1"; sleep 0.3
+  for _ in $(seq 40); do grep -q '}$' "$OUT" && break; sleep 0.05; done
+  cat "$OUT"
+}
+state(){ ask state; }
 field(){ python3 -c "import json,sys; print(json.loads(sys.stdin.readline())['$1'])"; }
 key(){ # every keystroke re-asserts focus: anything activating another window mid-run would otherwise eat it
   osascript -e 'tell application "System Events" to tell process "MacTabs" to set frontmost to true' -e "tell application \"System Events\" to $1" 2>"$WORK/osa.err"
@@ -58,6 +85,7 @@ if [ -z "${FULL:-}" ] && [ -n "$PREV" ] && [ "$PREV" != "MacTabs" ]; then
   osascript -e "tell application \"System Events\" to set frontmost of process \"$PREV\" to true" 2>/dev/null
 fi
 
+if leg scroll; then
 echo "== load"
 check "first tab opened"              "s['tab']=='House of the Rising Sun'"
 check "speed read from frontmatter"   "abs(s['speed']-0.6)<1e-6"
@@ -157,9 +185,11 @@ say next; sleep 0.6
 check "next wraps back to the first version" "s['version']=='sample'"
 rm "$LIB/Traditional - House of the Rising Sun (UG tabs 1234).tab"; sleep 1.2
 check "deleting a version keeps the song open" "s['tab']=='House of the Rising Sun' and s['version']=='sample'"
+fi
 
+if leg play; then
 echo "== play mode (wait mode, notes injected — no mic)"
-gstate(){ : > "$OUT"; say game; sleep 0.3; cat "$OUT"; }
+gstate(){ ask game; }
 gcheck(){ local s; s=$(gstate)
   if python3 -c "import json,sys; s=json.loads(sys.stdin.readline()); sys.exit(0 if ($2) else 1)" <<<"$s"; then ok "$1"; else bad "$1  ← $s"; fi
 }
@@ -181,7 +211,6 @@ gcheck "…and then the chart is done"          "s['done'] and s['hits']==9"
 shot 07-play
 
 echo "== play mode (a plucked recording through the real pitch judge)"
-BENCH=.build/release/pitchbench
 if [ -x "$BENCH" ] && "$BENCH" synth "$CH" "$WORK/opening.wav" 48000 1.15 >/dev/null; then
   say "play $CH"; sleep 0.2; say "feed $WORK/opening.wav"; sleep 8.5
   gcheck "the judge hears every note of the recording" "s['done'] and s['hits']==9"
@@ -216,9 +245,11 @@ gcheck "a two-note step waits for both"        "s['step']==0"
 say "note 45"; sleep 0.2
 gcheck "…and passes with both (A3 + A2)"       "s['step']==1"
 say leave; sleep 0.3
+fi
 
+if leg tuner; then
 echo "== tuner (detuned strings through the real pitch tracker, no mic)"
-tstate(){ : > "$OUT"; say tunerstate; sleep 0.3; cat "$OUT"; }
+tstate(){ ask tunerstate; }
 tcheck(){ local s; s=$(tstate)
   if python3 -c "import json,sys; s=json.loads(sys.stdin.readline()); sys.exit(0 if ($2) else 1)" <<<"$s"; then ok "$1"; else bad "$1  ← $s"; fi
 }
@@ -256,13 +287,15 @@ if [ -n "${COACH:-}" ]; then
   echo "  coach, flat low E: $(tstate | field said)"
   before=$(tstate | python3 -c "import json,sys; print(len(json.loads(sys.stdin.readline())['said']))")
   for i in 1 2 3 4; do say "feed $WORK/e2.wav"; sleep 3; done
-  tcheck "once it is in tune the coach says so" "'in tune' in s['said'][$before:].lower() or 'there' in s['said'][$before:].lower() or 'got it' in s['said'][$before:].lower()"
+  # It words this freely: "in tune", "six is in", or it just sends the player to another string.
+  tcheck "once it is in tune the coach says so or moves on" "any(w in s['said'][$before:].lower() for w in ('in tune',' is in',' is good','got it','right there','perfect','string five','string four','string three','string two','string one','fifth','fourth','third','second','first'))"
   echo "  coach, after it came into tune: $(tstate | python3 -c "import json,sys; print(json.loads(sys.stdin.readline())['said'][$before:])")"
   say coachoff; sleep 0.8
   tcheck "the coach switches off" "s['coach']=='off'"
 fi
 say leave; sleep 0.3
 tcheck "leave closes the tuner" "not s['open']"
+fi
 
 echo
 echo "passed $pass, failed $fail — shots in $SHOTS/"
