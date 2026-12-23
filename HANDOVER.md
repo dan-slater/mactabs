@@ -1,5 +1,30 @@
 # MacTabs (was tabs-app) — handover log
 
+## 🎬 THREE CLIPS MADE, TUNER CHECKED ON REAL GUITARS, WAITING ON DANIEL (2026-12-23)
+
+**Goal:** Daniel: "make some videos of the recordings and results … cool little clips that could become posts".
+The 0.3.0 work itself is in the block below; it still waits for his guitar test.
+
+**⚠️ UNCOMMITTED WIP** (`v0.3.0-wip`): `research/` only (2.4 GB). Held back: public vs private undecided, holds copyrighted
+video. Keep it; do NOT delete it. The clips and post drafts live outside this repo, in `~/dan-hub/articles/posting/mactabs-0.3.0/`,
+which is not in git: this Mac has the only copy.
+
+**What shipped (branch only):** `ffc7e06` tuner octave fix set on real recordings, `tools/tuner-bench.py`; `92c3f06`
+`pitchbench suite --steps <json>`. Three vertical clips with sound (listening to a solo, the octave slip, the coach cut off).
+0.3.0 with the tuner fix is installed in `~/Applications`; `make test` 76/76, CI green on `ffc7e06`.
+
+**Blockers / definition of done for 0.3.0:** 1. Daniel plays a real guitar into it. 2. His OK to merge, tag and release.
+
+**Open decisions awaiting Daniel:** which clip to post and what to change (version 1 sent 2026-12-22, no answer yet; no
+version 2 before he answers).
+
+**Gotchas:** a scene that waits for fonts before its first draw shows every hidden text stacked in frame 0, which is the thumbnail.
+
+**Next actions:** 1. Read `clips/README.md`, restart its reply watcher. 2. On feedback, change that clip only and resend.
+3. After the guitar test: fix findings, merge, tag 0.3.0.
+
+**Pointers:** `~/dan-hub/articles/posting/mactabs-0.3.0/clips/README.md`, `DRAFTS.md` beside it, `sessions/mactabs.md`.
+
 ## 🎸 0.3.0 READY ON A BRANCH: NEW-USER BASICS, TAKE REVIEW, SAFER COACH, HALF THE CPU (2026-12-22)
 
 **Goal:** Daniel: "what more can you build and test yourself", then "yes do all" (six items). Everything that does not
@@ -84,44 +109,18 @@ Next: sessions/mactabs.md
 **Pointers:** `Sources/MacTabs/{Tuner,Coach}.swift`, `Sources/NoteJudge/PitchTracker.swift`, `tests/ui.sh` (tuner leg;
 `COACH=1` adds a real ~30 s coach session, not yet run through ui.sh itself), README "Tuner".
 
-> ## 🎸 CLOSED 2026-11-08 (evening): SIDEWAYS TAB BY DEFAULT, CAPO HANDLING, SILENCE GATE — READ THIS + THE BLOCK BELOW
->
-> **Goal:** the play-mode ear (NoteJudge + Basic Pitch, block below) proven on Daniel's guitar; then v0.3.0.
->
-> **⚠️ UNCOMMITTED (master):** `research/2026-11-07-charts-from-video/` only. Keep it (public vs private undecided).
-> Everything else committed and pushed; HEAD == origin `69fe84c` + this block.
->
-> **What shipped after the block below:**
-> - `ad5f2a7` Daniel: falling lanes confuse → **Tab strip (sideways) is the default**; Design switcher (⌘,) Highway =
->   Tab strip | Printed tab | Printed, centred | Falling lanes. His saved `design.highway` was "Falling lanes"; set to
->   "Tab strip" with `defaults write`. He has not picked yet: bake his pick in, delete the fork.
-> - `69fe84c` **Capo**: Sparks (capo 1) never passed chord 1 because he played open Am (log: A2 in tune, a semitone under
->   the expected A#2…F4). Header shows "capo N · c"; the Listener listens for the step a capo lower and the game says
->   "that sounded 1 fret low: no capo on? press c"; `c` / FIFO `capo` toggles. `Chart.capo` (+ JSON "capo").
-> - Same commit: **Basic Pitch hallucinates in silence** (note 0.9 on zeros; it normalises input) → Hearing needs
->   NoteJudge's gate + share too (bench mode=6, −0.5 point). Feeder race fixed (a new `feed` stops the old thread).
->   `make test` 42/42 (new capo test). Hold-out re-run with the gate: 92.8 / 64.8 / 73.2 % (premature 2–4 %);
->   README + `Hearing.swift` updated to 93 / 65 / 73.
->
-> **Blockers:** none. **Waiting on Daniel:** live test of the ear (card `mactabs-hybrid-ear-1108`), room recording
-> (card `mactabs-room-rec-1108`), highway layout pick, research folder public/private.
->
-> **Gotchas:** his Sparks session played at −50..−57 dBFS (quieter than the morning's −30..−50): closer to the mic.
-> Basic Pitch output is meaningless without real signal: never drop the level gate. UI asks: options behind the
-> Design switcher, `make reload`, no screenshot loop (CLAUDE.md).
->
-> **Pointers:** `Sources/NoteJudge/{Hearing,NoteModel,NoteJudge,Chart}.swift`, `Sources/MacTabs/{Game,Listener}.swift`,
-> `tools/guitarset-bench.py`, `tools/basicpitch-bench.py`, play logs `~/Library/Logs/MacTabs/play-*.jsonl`.
->
-> Next: sessions/mactabs.md, session 2026-11-09-ear (Mon 9 Nov)
-
 ## Standing facts (edit in place)
 
 - **Working rules** are in `CLAUDE.md`: UI asks = 2–4 options behind the Design switcher, `make reload`, no screenshot
   loop; `make test` (hidden, FIFO) when behaviour changes; never launch the app in front of Daniel.
 - **Every judge change:** `pitchbench eval` on the real Für Elise take (`research/.../bench/data/strip/9Ikb8QhVev0.wav` +
   `tab-ocr/elise_chart.json`), the seeded synth and `hum=-35`; `pitchbench suite <elise manifest> --live`; then `make test`.
-- **GuitarSet bench:** `tools/guitarset-bench.py prepare|tune`, cache `~/Library/Caches/MacTabs/guitarset` (~2 GB);
+- **Tuner change:** `tools/tuner-bench.py <folder of takes>` on real playing; computer-made plucks hide octave slips. Single
+  takes can be fetched from Zenodo by range request (no 657 MB zip).
+- **Builds:** `taskpolicy -b make`, one job at a time (Daniel works on this Mac), or push the branch and let CI build and test
+  (about 90 s; `EAR=judge` there, so the full listener is only tested by `make test` here). Push over SSH.
+- **GuitarSet bench:** `tools/guitarset-bench.py prepare|tune`, cache `~/Library/Caches/MacTabs/guitarset` (~2 GB, gone since
+  December: download again);
   players 00–03 tune, 04–05 hold-out. `pitchbench suite --live` ≤ 3 takes in parallel, each CoreML run in an
   `autoreleasepool`. The tuner calls `.build/release/pitchbench` unless `PITCHBENCH=` pins a copy.
 - **Basic Pitch** hallucinates on silence (it normalises input): never drop the level gate. Laptop mic rolls off below
@@ -153,9 +152,11 @@ Next: sessions/mactabs.md
   hand every time at ~7 ms a frame and picks the right place for a heard note 96.7% of the time (sound alone 89.9%), but
   only with the frets' positions given. A fret finder is the missing piece; next is a 30 s webcam clip of Daniel. Publish via
   the danielslater.dev portfolio + an X video.
+- Waiting on Daniel from 2026-12-22: guitar test of 0.3.0, merge + tag, needle or bar meter, Ultimate Guitar importer before
+  Show HN, ~20 s of sound from the speakers to test the coach without headphones (ask first).
 - Waiting on Daniel from 2026-11-08: live test of the hybrid ear (card `mactabs-hybrid-ear-1108`), 10 s room recording
   (card `mactabs-room-rec-1108`), highway layout pick (Design → Highway; bake in, delete the fork), research folder
   public vs private.
 - Fine-tune a small model on GuitarSet on zulzi GPU only if live chords still disappoint (onset head on strums).
-- Aligner for band mixes (source separation, key/capo check), then v0.3.0 (notes in `sessions/mactabs.md`, session `2026-11-11-v030`).
+- Aligner for band mixes (source separation, key/capo check).
 - Ideas not started: a Lyria 4 / Magenta RealTime 3 backing band; GPT-6.3 Astra review of a recorded take.
