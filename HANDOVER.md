@@ -150,7 +150,9 @@ Next: sessions/mactabs.md
   fingers and hears the playing. Duplex sees 1 frame/s, too slow for note-by-note: keep the on-device ear for notes,
   add on-device hand tracking for fingers, Duplex as the coach. Hand tracking measured 2026-12-22: Apple Vision finds the
   hand every time at ~7 ms a frame and picks the right place for a heard note 96.7% of the time (sound alone 89.9%), but
-  only with the frets' positions given. A fret finder is the missing piece; next is a 30 s webcam clip of Daniel. Publish via
+  only with the frets' positions given. A fret finder now exists outside this repo (2026-12-23, `~/orch-scratch/fretboard-lab`,
+  start from its HANDOVER.md): it finds and follows the neck in recorded video and, with the sound, names string, fret and
+  finger. Offline Python only, nothing in the app yet; the ear is its weak link. Next: a 30 s clip of Daniel. Publish via
   the danielslater.dev portfolio + an X video.
 - Waiting on Daniel from 2026-12-22: guitar test of 0.3.0, merge + tag, needle or bar meter, Ultimate Guitar importer before
   Show HN, ~20 s of sound from the speakers to test the coach without headphones (ask first).
